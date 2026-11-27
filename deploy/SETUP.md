@@ -86,6 +86,15 @@ VIDEOS_DIR=/var/www/serey-videos/videos
 THUMBS_DIR=/var/www/serey-videos/thumbnails
 AUDIO_DIR=/var/www/serey-videos/audio
 IMAGES_DIR=/var/www/serey-videos/images
+PRIVATE_VIDEOS_DIR=/var/www/serey-videos/private/videos
+PRIVATE_AUDIO_DIR=/var/www/serey-videos/private/audio
+PRIVATE_IMAGES_DIR=/var/www/serey-videos/private/images
+PENDING_VIDEOS_DIR=/var/www/serey-videos/pending/videos
+PENDING_AUDIO_DIR=/var/www/serey-videos/pending/audio
+PENDING_IMAGES_DIR=/var/www/serey-videos/pending/images
+PENDING_THUMBS_DIR=/var/www/serey-videos/pending/thumbnails
+# Every path must sit under the unit's ReadWritePaths, or boot fails read-only.
+SCAN_CACHE_PATH=/var/lib/serey-storage/scan-cache.json
 MAX_UPLOAD_BYTES=2147483648
 MAX_DURATION_SEC=14400
 MAX_IMAGE_BYTES=20971520
@@ -159,7 +168,7 @@ Create a **Proxy Host**:
   video seeking):
 
 The intended `location` blocks live in
-[`nginx-media.example.com.conf`](nginx-media.example.com.conf) — that file is the
+[`nginx-media.conf`](nginx-media.conf) — that file is the
 single source, so paste from it rather than from a copy here. It previously
 existed twice and the copies drifted.
 
@@ -212,7 +221,8 @@ SCAN_BLOCKLIST_PATH=/var/www/serey-videos/blocklist.txt
 # reporting success, so a misconfigured node fails loudly rather than writing a
 # dead URL into a post row.
 S5_ENABLED=false
-S5_NODE_URL=http://127.0.0.1:5050
+# The node's proxy host: it routes on the Host header (see deploy/s5/README.md).
+S5_NODE_URL=https://s5.media.example.com
 S5_AUTH_TOKEN=
 ```
 
@@ -277,10 +287,12 @@ after trust and safety has the "cannot be taken down" note from
 # Generate the platform wallet on this box, then fund it with Turbo credits
 # at https://turbo-topup.com (or by sending AR to the address it prints).
 cd /opt/serey-storage-api
+mkdir -p /etc/serey
 node -e "require('arweave').init({}).wallets.generate().then(async (k) => {
   require('fs').writeFileSync('/etc/serey/arweave.json', JSON.stringify(k));
   console.log(await require('arweave').init({}).wallets.jwkToAddress(k));
 })"
+chown serey-storage:serey-storage /etc/serey/arweave.json
 chmod 600 /etc/serey/arweave.json
 cp /etc/serey/arweave.json <somewhere off this server>   # it is money
 ```

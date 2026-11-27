@@ -151,6 +151,8 @@ nothing published, so a browser or an auditor never needs the master key
 | GET | `/documents/:id` | read it back; master key only |
 | DELETE | `/documents/:id` | destroy it, on disk and on s3d |
 | GET | `/blob/1/:name` | S5 blob store, read-only, for S5 peers |
+| POST | `/archive` | build an export of a user's files, returns a ticket; master key |
+| GET | `/archive/:ticket` | stream that export as a zip; the ticket is the credential |
 | POST | `/moderation/blocklist` | blocklist a hash by `phash` or job id |
 | GET | `/moderation/stats` | verdict counts and thresholds |
 | GET | `/health` | liveness |
@@ -179,10 +181,12 @@ published file, not the upload.
 Off unless `SCAN_ENABLED`. A perceptual-hash blocklist first, then optionally a
 classifier (HTTP endpoint, Google Vision, or Gemini). Video is scanned through
 `SCAN_VIDEO_FRAMES` sampled frames — the default of 1 only sees the thumbnail,
-so raise it before putting video on S5.
+so raise it before putting video on S5. Animated images are judged on frames
+spread across the animation, not only the first.
 
-Verdicts are cached by perceptual hash: the classifier is not deterministic, so
-otherwise a refusal could be retried until it drew a low score. Thresholds are
+Verdicts are cached by the exact bytes and the threshold that applied: the
+classifier is not deterministic, so otherwise a refusal could be retried until
+it drew a low score. Thresholds are
 stricter for S5. A broken scanner fails closed and the file waits in
 `scanning`.
 
@@ -200,6 +204,7 @@ npm install
 cp .env.example .env    # set UPLOAD_API_KEY; ffmpeg and ffprobe on PATH
 npm start
 npm test
+npm run lint
 ```
 
 `MEDIA_SIGNING_SECRET` starts empty and fails closed, so paid delivery is dead

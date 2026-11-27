@@ -70,8 +70,13 @@ done
 Record from the final response: `state`, `url`, and **`s5_cid`**.
 
 **Pass condition:** `state` is `ready` and `s5_cid` is a string beginning with
-`z`. That CID was produced by the storage system from the bytes you supplied —
+`z`. That CID was produced by the storage system from the published file —
 you did not receive it from anyone.
+
+The published file is not byte-for-byte your upload: images are re-encoded
+and stripped of location and device tags, and videos are remuxed. So the
+checks below compare the CID with the file the service publishes at `url`,
+not with your original.
 
 ## Step 2 — Resolve that CID on a node the operator does not control
 
@@ -102,8 +107,8 @@ ls -l /tmp/blob.bin
 ```
 
 ```bash
-b3sum /tmp/blob.bin
-b3sum "$FILE"          # the file you uploaded; both must be identical
+curl -sL "<the url field from Step 1>" -o /tmp/published.bin
+b3sum /tmp/blob.bin /tmp/published.bin   # both must be identical
 ```
 
 If `b3sum` is unavailable:
@@ -111,16 +116,16 @@ If `b3sum` is unavailable:
 ```bash
 pip install blake3 -q
 python3 -c "
-import blake3,sys
-for f in ['/tmp/blob.bin', sys.argv[1]]:
-    print(f, blake3.blake3(open(f,'rb').read()).hexdigest())" "$FILE"
+import blake3
+for f in ['/tmp/blob.bin', '/tmp/published.bin']:
+    print(f, blake3.blake3(open(f,'rb').read()).hexdigest())"
 ```
 
 **Pass conditions:**
 
 - the file size matches the **Size** from Step 2
 - the hash matches the **Hash** from Step 2
-- the hash also matches BLAKE3 of the file you uploaded, which you still have
+- the file served at `url` has the same hash, so visitors get exactly those bytes
 
 A match means the bytes are provably the exact content the CID names. It cannot
 be faked: changing one byte changes the hash. No trust in the operator is
@@ -134,7 +139,8 @@ required for this step.
 curl -sI "<the url field from Step 1>"
 ```
 
-**Pass condition:** `200` with `content-type: image/webp`.
+**Pass condition:** `200` with an image `content-type`. JPEG and PNG keep
+their format; other images are published as WebP.
 
 This is the path a normal visitor's browser uses. It resolves the ULID to the
 CID server-side, so the address stays stable even if the storage backend
@@ -148,7 +154,7 @@ State plainly, with the values observed:
 
 1. The CID the system produced for your own file.
 2. Which node resolved it, and was it independent of the operator?
-3. Did the fetched bytes hash to the value the CID claims, and to your original?
+3. Did the fetched bytes hash to the value the CID claims, and match the file served at `url`?
 4. Did normal web delivery return the image?
 
 ---
@@ -189,9 +195,9 @@ upload one containing weapons or injury and report what happens.
 **Expected, and it surprises people:** a legitimate photo of a firearm publishes
 **normally**. Weapons are deliberately not a rejection category — a gun in a
 photograph is not grounds for removal on a social platform, and counting it
-would bury the review queue in ordinary pictures. Only sexual content and
-violence are scored, and only a high-confidence result is refused outright;
-anything borderline is held for a human rather than deleted.
+would refuse ordinary pictures. Only sexual content and violence are scored,
+against a single threshold. There is no human review queue, so a file at or
+above it is refused, and one below it publishes.
 
 ### Operators only — the deterministic demonstration
 

@@ -5,6 +5,11 @@ What breaks, how to see it, and what has to come with you. Companion to
 
 Everything here is a real incident, not a precaution.
 
+Paths assume the app is checked out at `~/storage-api` with its `.env` beside
+it and run by PM2 (`ecosystem.config.js`), which is how production runs. On a
+systemd install from SETUP.md, read `/opt/serey-storage-api` and
+`/etc/serey-storage/.env` instead.
+
 ## The failure mode to understand first
 
 Media is served from local disk when a backend is unavailable (`/cdn` falls
@@ -61,8 +66,9 @@ Nothing retries on its own, because every attempt costs credits.
 A ulimit change needs `docker compose up -d`, not `restart` — a restart keeps
 the old limit.
 
-After fixing any backend outage, restart the storage API. Its boot sweep
-republishes every slot left in `failed`; nothing has to be done by hand.
+After fixing any backend outage, nothing has to be done by hand: the hourly
+sweep republishes every slot left in `failed`. Restart the storage API only to
+have it happen now.
 
 ## Taking content down
 
@@ -132,7 +138,7 @@ failure. `x-served-by` in a response means the proxy answered.
 
 ## What must survive a move
 
-Two files. Lose either and the data is unrecoverable — no backup of anything
+These files. Lose any of them and that data is unrecoverable — no backup of anything
 else substitutes.
 
 | | |

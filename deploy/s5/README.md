@@ -137,7 +137,8 @@ should stay small.
 route (401) and the account-token flow that replaces it is challenge/response
 that the docs never give a request body for. Not needed anyway: the storage API
 proxies public media through `/cdn` with the token server-side, so the node
-needs no anonymous access and no public hostname.
+needs no anonymous access. Its proxy host exists for the storage API alone, so
+restrict it to that server's address.
 
 **`[store.local]` needs `[store.local.http]`** (bind/port/url) as well as a
 path, or the node resets the connection on upload. Only relevant if you switch

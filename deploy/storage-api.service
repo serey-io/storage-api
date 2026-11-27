@@ -1,6 +1,6 @@
 # /etc/systemd/system/storage-api.service
 [Unit]
-Description=Serey Video Storage API
+Description=Serey storage API
 After=network.target
 
 [Service]
