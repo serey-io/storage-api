@@ -20,7 +20,21 @@ const app = express();
 // Hops in front of node: 2 = Cloudflare proxy + Nginx Proxy Manager.
 app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
+// Signed premium links (?exp=&sig=) and archive tickets are bearer
+// credentials, so neither reaches the logs.
+const loggedUrl = (url) => String(url || '').split('?')[0].replace(/^\/archive\/[^/]+/, '/archive/[ticket]');
+app.use(pinoHttp({
+  logger,
+  autoLogging: { ignore: (req) => req.url === '/health' },
+  serializers: {
+    req: (req) => {
+      req.url = loggedUrl(req.url);
+      delete req.query;
+      delete req.params;
+      return req;
+    },
+  },
+}));
 
 // Mounted ahead of the origin allowlist, with its own permissive CORS: these
 // bytes are fetched by S5 peers we do not control, including browsers on
@@ -110,8 +124,8 @@ const moderationLimiter = rateLimit({
 });
 app.use('/moderation', moderationLimiter, express.json({ limit: '8kb' }), moderationRouter);
 app.use('/cdn', cdnRouter);
-// Raw, not json-parsed: the sha256 must cover the exact bytes sent. No
-// express.static counterpart below, by design.
+// No express.static counterpart below, by design. The body is parsed inside
+// the router, after the key check.
 // Limited for the same reason as /moderation: nginx forwards this straight
 // here, so the key check is the only barrier and each POST costs disk.
 const documentLimiter = rateLimit({
@@ -121,12 +135,7 @@ const documentLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many document writes, try again later' },
 });
-app.use(
-  '/documents',
-  documentLimiter,
-  express.raw({ type: '*/*', limit: config.MAX_DOCUMENT_BYTES }),
-  documentsRouter,
-);
+app.use('/documents', documentLimiter, documentsRouter);
 // Export archives. The POST is master-key gated; the GET is the ticket itself,
 // because a browser cannot put a secret header on a download it navigates to.
 app.use('/archive', archiveRouter);

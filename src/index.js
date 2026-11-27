@@ -21,6 +21,10 @@ const logger = require('./services/logger');
   fs.mkdirSync(dir, { recursive: true });
 });
 
+if (config.ALLOWED_ORIGINS.includes('*')) {
+  logger.warn('ALLOWED_ORIGINS is unset or "*": every browser origin is allowed');
+}
+
 const app = require('./app');
 const tusServer = require('./tus');
 const processor = require('./services/processor');

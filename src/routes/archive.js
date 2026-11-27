@@ -42,6 +42,7 @@ const router = express.Router();
 const EMPTY_NOTE = 'This export contained no downloadable files.\n';
 
 const tickets = new Map();
+const MAX_TICKETS = 500;
 
 const sweep = () => {
   const now = Date.now();
@@ -222,6 +223,12 @@ router.post('/', requireUploadKey, express.json({ limit: '32mb' }), async (req, 
 
   if (config.ARCHIVE_MAX_BYTES && bytes > config.ARCHIVE_MAX_BYTES) {
     return res.status(413).json({ error: 'Archive too large', bytes, limit: config.ARCHIVE_MAX_BYTES });
+  }
+
+  // Each ticket can hold inline buffers for its whole TTL.
+  sweep();
+  if (tickets.size >= MAX_TICKETS) {
+    return res.status(503).json({ error: 'Too many exports in progress, try again shortly' });
   }
 
   const ticket = crypto.randomBytes(32).toString('base64url');

@@ -1,3 +1,4 @@
+const fsp = require('fs/promises');
 const sharp = require('sharp');
 const config = require('../config');
 
@@ -16,9 +17,38 @@ const baseOptions = () => ({
   failOn: 'error',
 });
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// The declared type is only a claim and sharp picks its decoder from the bytes:
+// SVG sent as "photo.png" would reach librsvg, which can pull other files from
+// the upload directory into the result. Only these formats get in.
+function sniff(head) {
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'jpeg';
+  if (head.subarray(0, 8).equals(PNG_SIGNATURE)) return 'png';
+  const ascii = head.toString('latin1');
+  if (ascii.startsWith('GIF87a') || ascii.startsWith('GIF89a')) return 'gif';
+  if (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') return 'webp';
+  if (ascii.startsWith('II*\0') || ascii.startsWith('MM\0*')) return 'tiff';
+  // HEIC and AVIF are both ISO-BMFF; sharp reports either as 'heif'.
+  if (ascii.slice(4, 8) === 'ftyp') return 'heif';
+  return null;
+}
+
+async function readHead(filePath, length = 16) {
+  const handle = await fsp.open(filePath, 'r');
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function probe(filePath) {
+  const sniffed = sniff(await readHead(filePath));
+  if (!sniffed) throw new Error('unsupported image format');
   const meta = await sharp(filePath, baseOptions()).metadata();
-  if (!meta.format || !(meta.width > 0) || !(meta.height > 0)) {
+  if (meta.format !== sniffed || !(meta.width > 0) || !(meta.height > 0)) {
     throw new Error('unreadable image');
   }
   return meta;
@@ -70,4 +100,6 @@ async function publishedSize(filePath) {
   return { width, height };
 }
 
-module.exports = { probe, normalise, extensionFor, publishedSize };
+module.exports = {
+  probe, sniff, normalise, extensionFor, publishedSize,
+};

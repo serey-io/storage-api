@@ -149,9 +149,9 @@ module.exports = {
   // impossible to delete afterwards, even by us. Public media only, and only
   // after it is on S5 -- the S5 CID goes into the data item's tags.
   ARWEAVE_ENABLED: process.env.ARWEAVE_ENABLED === 'true',
-  // Its own key, not the upload key: that one sits in every frontend and phone
-  // app, and must not be able to spend Turbo credits. The main API decides who
-  // may go forever and is the only holder. Unset means the route is off (503).
+  // Its own key, not the upload key, so a leak of that one cannot spend Turbo
+  // credits. The main API decides who may go forever and is the only holder.
+  // Unset means the route is off (503).
   ARWEAVE_API_KEY: process.env.ARWEAVE_API_KEY || '',
   ARWEAVE_KEY_HEADER: 'x-arweave-key',
   // A file path, never the JSON itself: env values end up in pm2 dumps and

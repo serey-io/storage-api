@@ -1,5 +1,8 @@
+const crypto = require('crypto');
+const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
+const { pipeline } = require('stream/promises');
 const sharp = require('sharp');
 
 const config = require('../config');
@@ -324,21 +327,30 @@ async function loadVerdictCache() {
   }
 }
 
-async function readCachedVerdict(phash) {
-  if (!config.SCAN_CACHE_ENABLED || !phash) return null;
+// Exact bytes plus the threshold that applied: a 64-bit phash is easy to
+// forge onto a different picture, and a verdict reached under the private
+// threshold must not clear a file headed for S5.
+async function verdictKey(filePath, immutable) {
+  const hash = crypto.createHash('sha256');
+  await pipeline(fs.createReadStream(filePath), hash);
+  return `${hash.digest('hex')}:${immutable ? 'immutable' : 'mutable'}`;
+}
+
+async function readCachedVerdict(key) {
+  if (!config.SCAN_CACHE_ENABLED || !key) return null;
   const entries = await loadVerdictCache();
-  const hit = entries[phash];
+  const hit = entries[key];
   if (!hit) return null;
   // Expiry bounds a wrong answer in both directions -- with no review queue, a bad roll must not be permanent.
   if ((Date.now() - hit.at) / 1000 > config.SCAN_CACHE_TTL_SEC) return null;
   return hit;
 }
 
-async function writeCachedVerdict(phash, result) {
-  if (!config.SCAN_CACHE_ENABLED || !phash) return;
+async function writeCachedVerdict(key, result) {
+  if (!config.SCAN_CACHE_ENABLED || !key) return;
   try {
     const entries = { ...(await loadVerdictCache()) };
-    entries[phash] = {
+    entries[key] = {
       verdict: result.verdict,
       score: result.score,
       labels: result.labels || [],
@@ -373,6 +385,7 @@ async function scanFile({ filePath, mediaType, immutable = false }) {
     return { verdict: VERDICT.CLEAN, score: null, labels: [], provider: 'disabled' };
   }
   const results = [];
+  const cacheKey = config.SCAN_CACHE_ENABLED ? await verdictKey(filePath, immutable) : null;
   for (const name of config.SCAN_PROVIDERS) {
     const runner = RUNNERS[name];
     if (!runner) throw new Error(`unknown scan provider ${name}`);
@@ -383,10 +396,11 @@ async function scanFile({ filePath, mediaType, immutable = false }) {
     // The remaining providers cost money and cannot change the outcome.
     if (verdict === VERDICT.REJECT) break;
 
-    // If this exact image was judged before, reuse that answer instead of paying a classifier to re-roll.
+    // If this exact file was judged before, reuse that answer instead of paying a classifier to re-roll.
+    // Looked up after the phash provider, so the blocklist always runs first.
     if (result.phash) {
       // eslint-disable-next-line no-await-in-loop
-      const cached = await readCachedVerdict(result.phash);
+      const cached = await readCachedVerdict(cacheKey);
       if (cached) {
         return {
           verdict: cached.verdict,
@@ -422,7 +436,7 @@ async function scanFile({ filePath, mediaType, immutable = false }) {
   };
 
   // Blocklist hits are already deterministic and recorded elsewhere; nothing to remember.
-  if (!decided.matched) await writeCachedVerdict(decided.phash, decided);
+  if (!decided.matched && decided.phash) await writeCachedVerdict(cacheKey, decided);
 
   return decided;
 }

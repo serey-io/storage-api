@@ -174,7 +174,7 @@ async function main() {
     const noKey = await request('POST', `/media/images/${file}/arweave`);
     check('no key is 401', noKey.status === 401);
     const uploadKey = await request('POST', `/media/images/${file}/arweave`, { headers: UP });
-    check('the upload key is not enough: every frontend holds it', uploadKey.status === 401);
+    check('the upload key is not enough: spending needs its own key', uploadKey.status === 401);
     const est = await request('GET', `/media/images/${file}/arweave/estimate`, { headers: UP });
     check('the estimate needs the arweave key too', est.status === 401);
     const job = await jobs.get(id);

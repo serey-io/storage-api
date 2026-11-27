@@ -44,7 +44,10 @@ const loadDoc = async (req, res, next) => {
   return next();
 };
 
-router.post('/', requireUploadKey, async (req, res, next) => {
+// Raw, not json-parsed: the sha256 must cover the exact bytes sent.
+const rawBody = express.raw({ type: '*/*', limit: config.MAX_DOCUMENT_BYTES, inflate: false });
+
+router.post('/', requireUploadKey, rawBody, async (req, res, next) => {
   try {
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!body.length) return res.status(400).json({ error: 'Empty document' });

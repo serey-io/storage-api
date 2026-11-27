@@ -77,7 +77,7 @@ async function convertVideo(id, src, probe, strip) {
     throw Object.assign(new Error('invalid_duration'), { code: 'invalid_duration' });
   }
 
-  // webm passes through, h264 is remuxed losslessly, hevc transcoded for Safari.
+  // webm and h264 are remuxed losslessly, hevc transcoded for Safari.
   const codec = videoStream.codec_name;
   const isWebm = WEBM_CODECS.includes(codec) && (probe.format.format_name || '').includes('webm');
   const needsTranscode = TRANSCODE_CODECS.includes(codec);
@@ -85,14 +85,14 @@ async function convertVideo(id, src, probe, strip) {
   const pendingPath = path.join(config.PENDING_VIDEOS_DIR, `${id}${ext}`);
   const tmpPath = path.join(config.PENDING_VIDEOS_DIR, `.${id}.tmp${ext}`);
 
-  if (isWebm && strip.stripMetadata) {
+  // Remuxed even when tags may stay: a byte-for-byte copy of a .mkv would also
+  // publish its attachments and extra streams.
+  if (isWebm) {
     const audioStream = (probe.streams || []).find((s) => s.codec_type === 'audio');
     const container = !audioStream || WEBM_AUDIO_CODECS.includes(audioStream.codec_name)
       ? 'webm'
       : 'matroska';
     await withOneRetry(id, () => ffmpeg.remuxWebm(src, tmpPath, { ...strip, container }));
-  } else if (isWebm) {
-    await fsp.copyFile(src, tmpPath);
   } else if (needsTranscode) {
     await jobs.update(id, { processing_mode: 'transcode' });
     await withOneRetry(id, () => ffmpeg.transcodeToH264(src, tmpPath, strip));
@@ -369,10 +369,12 @@ async function finalize(id) {
     return;
   }
 
-  await jobs.update(id, patch);
+  // The scan can take seconds, and a premium flip in that window is recorded
+  // on the job; publishing from the record read before the scan made it public.
+  const current = await jobs.update(id, patch);
   // Outside the scan guard on purpose: a throw here leaves the job in
   // 'scanning' for the boot sweep to retry (publishCleared is idempotent).
-  await publishCleared(id, job);
+  await publishCleared(id, current);
 }
 
 // --- Entry points ---

@@ -13,9 +13,18 @@ function run(bin, args, timeoutMs = 10 * 60 * 1000) {
   });
 }
 
+// Uploads are stored without an extension, so ffmpeg guesses the demuxer from
+// the bytes: a three-line ffconcat file would read another user's upload from
+// the same directory. Only the containers the upload allowlist accepts, local files only.
+const INPUT_GUARD = [
+  '-protocol_whitelist', 'file',
+  '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mp3,wav,ogg,flac,aac',
+];
+
 // Returns parsed ffprobe JSON ({ format, streams }) or throws if not a media file.
 async function probe(filePath) {
   const { stdout } = await run(config.FFPROBE_PATH, [
+    ...INPUT_GUARD,
     '-v', 'error',
     '-print_format', 'json',
     '-show_format',
@@ -37,6 +46,7 @@ const stripArgs = (opts) => (opts && opts.stripMetadata ? STRIP_METADATA : []);
 async function remuxToMp4(srcPath, destPath, opts) {
   await run(config.FFMPEG_PATH, [
     '-y',
+    ...INPUT_GUARD,
     '-i', srcPath,
     '-map', '0:v:0',
     '-map', '0:a:0?',
@@ -55,6 +65,7 @@ async function remuxToMp4(srcPath, destPath, opts) {
 async function transcodeToH264(srcPath, destPath, opts) {
   await run(config.FFMPEG_PATH, [
     '-y',
+    ...INPUT_GUARD,
     '-i', srcPath,
     '-map', '0:v:0',
     '-map', '0:a:0?',
@@ -75,6 +86,7 @@ async function transcodeToH264(srcPath, destPath, opts) {
 async function transcodeToAac(srcPath, destPath, opts) {
   await run(config.FFMPEG_PATH, [
     '-y',
+    ...INPUT_GUARD,
     '-i', srcPath,
     '-map', '0:a:0',
     ...stripArgs(opts),
@@ -87,13 +99,13 @@ async function transcodeToAac(srcPath, destPath, opts) {
   ], 30 * 60 * 1000);
 }
 
-// WebM already plays everywhere, so it is normally published byte-for-byte;
-// this is the same streams minus the tags, for when those must not travel.
-// `container: 'matroska'` for a VP9/AV1 .mkv whose audio the webm muxer
-// refuses (AAC, MP3): the byte-for-byte path publishes those as-is too.
+// WebM already plays everywhere, so this only keeps the first video and audio
+// stream (dropping .mkv attachments), and the tags too unless they may travel.
+// `container: 'matroska'` for a VP9/AV1 .mkv whose audio the webm muxer refuses (AAC, MP3).
 async function remuxWebm(srcPath, destPath, opts) {
   await run(config.FFMPEG_PATH, [
     '-y',
+    ...INPUT_GUARD,
     '-i', srcPath,
     '-map', '0:v:0',
     '-map', '0:a:0?',
@@ -108,6 +120,7 @@ async function makeThumbnail(srcPath, destPath, atSeconds) {
   await run(config.FFMPEG_PATH, [
     '-y',
     '-ss', String(atSeconds),
+    ...INPUT_GUARD,
     '-i', srcPath,
     '-frames:v', '1',
     '-vf', 'scale=640:-2',

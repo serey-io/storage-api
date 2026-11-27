@@ -31,22 +31,55 @@ async function get(id) {
   }
 }
 
+// Read-merge-write spans awaits, so two writers on one id (finalize and a
+// visibility flip) could each drop the other's fields. One writer per id at a time.
+const writing = new Map();
+
+function serially(id, fn) {
+  const run = (writing.get(id) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  writing.set(id, tail);
+  tail.then(() => {
+    if (writing.get(id) === tail) writing.delete(id);
+  });
+  return run;
+}
+
 async function update(id, patch) {
-  const job = (await get(id)) || { id };
-  const next = { ...job, ...patch, updated_at: new Date().toISOString() };
-  await fsp.writeFile(jobPath(id), JSON.stringify(next, null, 2));
-  return next;
+  const file = jobPath(id);
+  return serially(id, async () => {
+    const job = (await get(id)) || { id };
+    const next = { ...job, ...patch, updated_at: new Date().toISOString() };
+    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    return next;
+  });
 }
 
 // Like update, but never creates: null when the record is gone. For writers
 // that run long after they read the job (an Arweave upload) and must not
 // resurrect one a delete removed in the meantime.
 async function patch(id, patch) {
-  const job = await get(id);
-  if (!job) return null;
-  const next = { ...job, ...patch, updated_at: new Date().toISOString() };
-  await fsp.writeFile(jobPath(id), JSON.stringify(next, null, 2));
-  return next;
+  const file = jobPath(id);
+  return serially(id, async () => {
+    const job = await get(id);
+    if (!job) return null;
+    const next = { ...job, ...patch, updated_at: new Date().toISOString() };
+    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    return next;
+  });
+}
+
+// Check and write as one step: `decide(job)` returns the patch, or null to leave it alone.
+async function updateWhen(id, decide) {
+  const file = jobPath(id);
+  return serially(id, async () => {
+    const job = await get(id);
+    const change = decide(job);
+    if (!change) return null;
+    const next = { ...(job || { id }), ...change, updated_at: new Date().toISOString() };
+    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    return next;
+  });
 }
 
 async function remove(id) {
@@ -105,5 +138,5 @@ async function findOther(excludeId, predicate) {
 }
 
 module.exports = {
-  create, get, update, patch, remove, listByState, usedByOther, findOther, ULID_REGEX,
+  create, get, update, patch, updateWhen, remove, listByState, usedByOther, findOther, ULID_REGEX,
 };

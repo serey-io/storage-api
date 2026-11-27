@@ -10,6 +10,7 @@ const { requireUploadKey, requireArweaveKey, isAuthorized } = require('../middle
 const { verify } = require('../utils/signed_url');
 const sia = require('../services/sia');
 const mirror = require('../services/mirror');
+const cdnCache = require('../services/cdn');
 const queue = require('../services/queue');
 const forever = require('../services/forever');
 const arweave = require('../services/arweave');
@@ -41,6 +42,13 @@ const parseFile = (kind, file) => {
 // 'review' is legacy: nothing produces it now, but a job written before the
 // single-threshold gate can still be in it until the boot sweep re-decides.
 const PRE_PUBLICATION = ['uploading', 'queued', 'processing', 'scanning', 'review'];
+
+// Once the scan has cleared a file, finalize is publishing it with the
+// visibility it read, so a premium flip then would race it.
+const PUBLISHING = {
+  error: 'publishing_in_progress',
+  message: 'This file is being published. Try again in a moment.',
+};
 
 const prePublicationJob = async (id) => {
   try {
@@ -94,15 +102,23 @@ router.post('/:kind/:file/visibility', requireUploadKey, async (req, res) => {
   }
 
   try {
+    if (target === 'private') {
+      const pending = await prePublicationJob(id);
+      if (pending && pending.scan_verdict) return res.status(409).json(PUBLISHING);
+    }
+
     const alreadyLocal = await exists(to);
 
     if (!alreadyLocal && !(await exists(from))) {
       // May not be published yet -- still at the scan gate. Record the intent
       // for finalize. 404ing here was a paywall hole: the job kept visibility
       // 'public', finalize published to S5, and the flip could never retry once the 409 guard fired.
-      const pending = await prePublicationJob(id);
-      if (pending) {
-        await jobs.update(id, { visibility: target });
+      const recorded = await jobs.updateWhen(id, (job) => (
+        job && PRE_PUBLICATION.includes(job.state) && !(target === 'private' && job.scan_verdict)
+          ? { visibility: target }
+          : null
+      ));
+      if (recorded) {
         logger.info({ id, kind: req.params.kind, target }, 'visibility recorded pre-publication');
         return res.json({
           id,
@@ -110,6 +126,9 @@ router.post('/:kind/:file/visibility', requireUploadKey, async (req, res) => {
           url: await buildUrlFor(id, req.params.kind, target, file),
           published: false,
         });
+      }
+      if (target === 'private' && (await prePublicationJob(id))) {
+        return res.status(409).json(PUBLISHING);
       }
       return res.status(404).json({ error: 'Media not found' });
     }
@@ -129,9 +148,20 @@ router.post('/:kind/:file/visibility', requireUploadKey, async (req, res) => {
     });
 
     // The job record is metadata, not the source of truth for delivery.
+    let updated = null;
     try {
-      await jobs.update(id, { visibility: target, ...siaPatch });
+      updated = await jobs.update(id, { visibility: target, ...siaPatch });
     } catch {}
+
+    // Public files are cached for a year; without this the edge keeps serving
+    // a now-premium file for free.
+    if (target === 'private') {
+      await cdnCache.purge([
+        `${config.PUBLIC_BASE_URL}/${req.params.kind}/${file}`,
+        mirror.publicUrl('s5', req.params.kind, file),
+        updated && updated.url,
+      ]);
+    }
 
     logger.info(
       { id, kind: req.params.kind, target, already_local: alreadyLocal },
