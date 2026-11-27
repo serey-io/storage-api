@@ -3,7 +3,6 @@
 // it at least once -- it's the only thing that proves the backup is real.
 //   node scripts/storage-restore.js <ULID>        # one file
 //   node scripts/storage-restore.js --all-missing [--dry-run]
-const fsp = require('fs/promises');
 const path = require('path');
 const config = require('../src/config');
 const jobs = require('../src/services/jobs');

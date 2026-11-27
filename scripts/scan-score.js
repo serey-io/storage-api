@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Scores images through the real gate, using the same .env and scan.scanFile
-// an upload would, without storing or publishing anything.
+// an upload would. Nothing is published, but each file costs a classifier call
+// and its verdict lands in the scan cache.
 //   node scripts/scan-score.js photo1.jpg photo2.png ...
 //   node scripts/scan-score.js /var/www/serey-videos/images/*.webp
 require('dotenv').config();

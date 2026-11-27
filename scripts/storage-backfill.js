@@ -12,7 +12,6 @@
 | for /promote, and pushing them here would put every abandoned draft on S5
 | permanently. --include-deferred overrides that, deliberately.
 */
-const fsp = require('fs/promises');
 const path = require('path');
 const config = require('../src/config');
 const jobs = require('../src/services/jobs');
@@ -104,7 +103,8 @@ async function main() {
           mediaType: 'video',
           file: thumbFile,
           filePath: thumbPath,
-          visibility: 'public',
+          // A paywalled video's poster is paywalled too; 'public' would put it on S5 for good.
+          visibility: job.visibility || 'public',
           slot: 'thumb',
         });
         // eslint-disable-next-line no-await-in-loop

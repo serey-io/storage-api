@@ -24,7 +24,7 @@ const EXT_TYPES = {
   '.mp3': 'audio/mpeg',
 };
 
-let filename = path.basename(fileArg);
+const filename = path.basename(fileArg);
 let size = Number(bytesArg);
 let filetype = typeArg;
 
@@ -70,9 +70,10 @@ const meta = (pairs) => Object.entries(pairs)
   console.log('Hand these three to the uploader. None of them is the master key.\n');
   console.log(`  UPLOAD_URL=${uploadUrl}`);
   console.log(`  TOKEN=${token}`);
-  console.log(`  STATUS_URL=${ENDPOINT}/images/${id}/status`);
+  const kind = filetype.startsWith('video/') ? 'videos' : filetype.startsWith('audio/') ? 'audio' : 'images';
+  console.log(`  STATUS_URL=${ENDPOINT}/${kind}/${id}/status`);
   console.log(`\n  id: ${id}  (${filename}, ${size} bytes, ${filetype})`);
-  console.log('\nThe token only works for this one upload and cannot delete anything.');
+  console.log('\nThe token only works for this one upload; the most it can remove is that upload while unfinished.');
 })().catch((err) => {
   console.error(err.message);
   process.exit(1);

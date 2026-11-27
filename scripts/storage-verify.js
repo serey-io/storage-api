@@ -4,7 +4,7 @@
 | size. A backup nobody has checked is a rumour.
 |
 |   node scripts/storage-verify.js            # report only
-|   node scripts/storage-verify.js --fix      # re-upload anything missing or wrong
+|   node scripts/storage-verify.js --fix      # re-upload s3d objects missing or wrong; S5 ones are only reported
 |
 | Exits 1 when drift is found, so it can be run from cron and alert on failure.
 */
@@ -100,6 +100,13 @@ async function main() {
   if (FIX && problems.length) {
     console.log('\nre-uploading...');
     for (const p of problems) {
+      // An S5 CID is the file: re-uploading a drifted local copy would mint a
+      // new one and orphan the original, so those are left for a person.
+      const job = await jobs.get(p.id);
+      if (job && job.s5_cid) {
+        console.log(`  skipped ${p.id}: on S5, restore it with storage-restore.js instead`);
+        continue;
+      }
       await mirror.retry(p.id, { force: true });
       console.log(`  retried ${p.id}`);
     }

@@ -3,7 +3,9 @@
 // empirically against a live node, since docs.sfive.net documents different
 // values. Whatever variant gets a 204 is the answer; put it in s5.js. Re-run
 // before trusting the constants on a new node version.
-//   node scripts/s5-probe-tus.js <file>   (needs S5_NODE_URL, S5_AUTH_TOKEN)
+// Every accepted variant PUBLISHES the file to that node, permanently: use a
+// throwaway file, never real media.
+//   node scripts/s5-probe-tus.js <file>   (needs S5_NODE_URL, S5_AUTH_TOKEN, UPLOAD_API_KEY)
 const fs = require('fs');
 const { blake3 } = require('@noble/hashes/blake3');
 const config = require('../src/config');
@@ -35,7 +37,7 @@ const headers = (extra) => ({
   ...extra,
 });
 
-async function attempt({ label, value }, key, doubleEncode) {
+async function attempt({ value }, key, doubleEncode) {
   // doubleEncode=false sends value as the base64 payload directly; worth
   // trying since the spec never says which.
   const meta = doubleEncode
