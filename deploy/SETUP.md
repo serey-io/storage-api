@@ -98,9 +98,11 @@ EOF
 chmod 600 /etc/serey-storage/.env
 ```
 
-Auth is just this one key: put the **same `UPLOAD_API_KEY` value in the
-frontend's .env** and send it as the `x-upload-key` header. Rotate it by
-changing both sides.
+`UPLOAD_API_KEY` is the master key: it can delete any file and read every
+document, so only your own backend holds it, never a browser bundle or an app
+package. The backend creates each upload with it and hands the browser the
+per-upload token from `X-Upload-Token` (see "Frontend integration" below).
+Rotate it by changing the server and the backend together.
 
 ## 5. systemd
 
@@ -287,7 +289,7 @@ Then in `.env`:
 
 ```bash
 ARWEAVE_ENABLED=true
-# Its own key. The upload key is in every frontend and must not spend credits.
+# Its own key, so whoever holds the upload key still cannot spend credits.
 ARWEAVE_API_KEY=$(openssl rand -hex 32)
 ARWEAVE_JWK_PATH=/etc/serey/arweave.json
 # Start small. Raise once the first real upload has round-tripped.
@@ -350,40 +352,58 @@ Then run a real upload with the frontend snippet below or
 
 ## Frontend integration (tus-js-client)
 
+Two halves, so the master key never leaves your backend. The backend checks
+the user is logged in, then creates the upload:
+
+```js
+// Backend route, e.g. POST /api/storage/create-upload
+const b64 = (s) => Buffer.from(String(s)).toString('base64');
+const created = await fetch('https://media.example.com/files', {
+  method: 'POST',
+  headers: {
+    'Tus-Resumable': '1.0.0',
+    'Upload-Length': String(size),
+    'Upload-Metadata': `filename ${b64(filename)},filetype ${b64(filetype)},owner ${b64(username)}`,
+    'x-upload-key': process.env.UPLOAD_API_KEY,
+  },
+});
+const uploadUrl = created.headers.get('location');
+const token = created.headers.get('x-upload-token'); // this upload only, cannot delete
+const id = uploadUrl.split('/').pop();
+return { uploadUrl, token, statusUrl: `https://media.example.com/videos/${id}/status` };
+```
+
+The browser then sends the chunks and polls with that token:
+
 ```js
 import * as tus from 'tus-js-client';
 
-const UPLOAD_KEY = import.meta.env.VITE_UPLOAD_API_KEY; // same value as server .env
+async function uploadVideo(file, { onProgress, onReady, onError }) {
+  const res = await fetch('/api/storage/create-upload', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ filename: file.name, filetype: file.type, size: file.size }),
+  });
+  const { uploadUrl, token, statusUrl } = await res.json();
 
-function uploadVideo(file, { onProgress, onReady, onError }) {
   const upload = new tus.Upload(file, {
-    endpoint: 'https://media.example.com/files',
+    uploadUrl,
     chunkSize: 50 * 1024 * 1024,            // MUST stay < 100MB (Cloudflare Pro cap)
     retryDelays: [0, 3000, 10000, 30000, 60000],
-    headers: { 'x-upload-key': UPLOAD_KEY },
-    metadata: { filename: file.name, filetype: file.type },
+    headers: { 'x-upload-key': token },
     onProgress: (sent, total) => onProgress(Math.round((sent / total) * 100)),
     onError,
     onSuccess: async () => {
-      const id = upload.url.split('/').pop();
       // Poll until processing finishes (usually seconds).
       for (;;) {
-        const res = await fetch(`https://media.example.com/videos/${id}/status`, {
-          headers: { 'x-upload-key': UPLOAD_KEY },
-        });
-        const job = await res.json();
+        const job = await (await fetch(statusUrl, { headers: { 'x-upload-key': token } })).json();
         if (job.state === 'ready') return onReady(job);   // { url, thumbnail_url, ... }
-        if (job.state === 'failed') return onError(new Error(job.error));
+        if (job.state === 'failed' || job.state === 'rejected') return onError(new Error(job.error));
         await new Promise((r) => setTimeout(r, 2000));
       }
     },
   });
-
-  // Resume an interrupted upload of the same file if one exists.
-  upload.findPreviousUploads().then((prev) => {
-    if (prev.length) upload.resumeFromPreviousUpload(prev[0]);
-    upload.start();
-  });
+  upload.start();
   return upload; // caller can upload.abort()
 }
 ```

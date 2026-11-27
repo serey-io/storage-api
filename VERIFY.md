@@ -8,8 +8,8 @@ The verifier uploads their own file, obtains its identifier themselves, and
 then proves the stored bytes match it. Nothing is taken on the operator's word.
 
 > **The master key is never shared.** The verifier is issued a token scoped
-> to a single upload, which expires when that upload completes and cannot delete
-> anything.
+> to a single upload. It stops accepting chunks when that upload completes,
+> and the most it can remove is its own unfinished upload.
 
 ## One handshake, then it is self-service
 

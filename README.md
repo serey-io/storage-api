@@ -13,6 +13,21 @@ address changes, so a file cannot be swapped under a name that stays the same.
 
 Paid files stay on local disk behind HMAC-signed URLs and never get a CID.
 
+## In production
+
+This is the storage service behind [Serey](https://serey.io), a publishing
+infrastructure that about fifty platforms run on. Public media uploaded to
+any of them is stored on Sia this way (`S5_TYPES` picks which kinds):
+
+```
+browser -> storage API -> S5 node -> s3d -> Sia network
+```
+
+Anyone can check that a Serey file is on S5 and unchanged at
+[cid.serey.io](https://cid.serey.io), whose source is
+[serey-cid-explorer](https://github.com/tangheng05/serey-cid-explorer).
+[VERIFY.md](VERIFY.md) walks through doing it by hand.
+
 ## Pipeline
 
 ```
@@ -109,8 +124,10 @@ item's tags, and the main API needs it for the chain record.
 
 `x-upload-key: <UPLOAD_API_KEY>` on every upload, status and delete.
 
-Creating an upload also returns `X-Upload-Token`, scoped to that one job and
-unable to delete, so a browser or an auditor can poll without the shared key
+`UPLOAD_API_KEY` is the master key and stays server-side. Creating an upload
+also returns `X-Upload-Token`, scoped to that one job: it can send chunks,
+cancel the upload while it is unfinished and poll its status, but delete
+nothing published, so a browser or an auditor never needs the master key
 (`scripts/grant-upload.js` mints one). `/moderation/*` needs its own
 `MODERATION_API_KEY`.
 
