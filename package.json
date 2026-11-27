@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node src/index.js",
-    "test": "node test/s5-scan-test.js && node test/s3d-test.js && node test/s5-blob-test.js && node test/queue-test.js && node test/s5-purge-test.js && node test/cdn-purge-test.js && node test/document-test.js && node test/archive-test.js && node test/arweave-test.js && node test/community-storage-test.js && node test/metadata-strip-test.js && node test/random-id-test.js && node test/cid-lookup-test.js",
+    "test": "node test/s5-scan-test.js && node test/s3d-test.js && node test/s5-blob-test.js && node test/queue-test.js && node test/s5-purge-test.js && node test/cdn-purge-test.js && node test/document-test.js && node test/archive-test.js && node test/arweave-test.js && node test/community-storage-test.js && node test/metadata-strip-test.js && node test/random-id-test.js && node test/cid-lookup-test.js && node test/hardening-test.js",
     "test:s5": "node test/s5-scan-test.js",
     "test:s3d": "node test/s3d-test.js",
     "test:blob": "node test/s5-blob-test.js",
@@ -21,14 +21,15 @@
     "test:community-storage": "node test/community-storage-test.js",
     "test:strip": "node test/metadata-strip-test.js",
     "test:ids": "node test/random-id-test.js",
-    "test:cids": "node test/cid-lookup-test.js"
+    "test:cids": "node test/cid-lookup-test.js",
+    "test:hardening": "node test/hardening-test.js"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tangheng05/storage-api.git"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.9.0"
   },
   "dependencies": {
     "@ardrive/turbo-sdk": "^1.43.0",
@@ -40,12 +41,12 @@
     "@tus/server": "^1.10.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
     "express-rate-limit": "^7.4.0",
     "helmet": "^8.0.0",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.5",
     "yazl": "^3.3.1"
   },
   "devDependencies": {
