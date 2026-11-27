@@ -192,7 +192,7 @@ module.exports = {
   // before the retry succeeds. Fail fast and let the retry do its job.
   SCAN_TIMEOUT_MS: num(process.env.SCAN_TIMEOUT_MS, 10000),
   SCAN_BLOCKLIST_PATH: path.resolve(process.env.SCAN_BLOCKLIST_PATH || './data/blocklist.txt'),
-  // Keyed by phash: the classifier isn't deterministic (same file has scored 0.45 then 0.85), so a retry gets the first verdict instead of a re-roll.
+  // The classifier isn't deterministic (same file has scored 0.45 then 0.85), so a retry gets the first verdict instead of a re-roll.
   SCAN_CACHE_ENABLED: process.env.SCAN_CACHE_ENABLED !== 'false',
   SCAN_CACHE_PATH: path.resolve(process.env.SCAN_CACHE_PATH || './data/scan-cache.json'),
   SCAN_CACHE_TTL_SEC: num(process.env.SCAN_CACHE_TTL_SEC, 24 * 60 * 60),

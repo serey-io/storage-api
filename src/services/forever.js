@@ -341,4 +341,5 @@ function recoverOnBoot() {
 
 module.exports = {
   refusal, bytesOf, publicFields, enqueue, archive, archiveDocument, recoverOnBoot,
+  documentInFlight: (id) => documentFlights.has(id),
 };

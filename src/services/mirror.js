@@ -1,5 +1,4 @@
 const path = require('path');
-const fsp = require('fs/promises');
 
 const config = require('../config');
 const jobs = require('./jobs');
@@ -175,7 +174,7 @@ async function retry(id, { force = false, states = null } = {}) {
     // eslint-disable-next-line no-await-in-loop
     if (!(await exists(filePath))) {
       // eslint-disable-next-line no-await-in-loop
-      await jobs.update(id, {
+      await jobs.patch(id, {
         [fields.state]: 'orphaned',
         [fields.error]: 'local file missing, nothing to upload',
       });
@@ -196,8 +195,14 @@ async function retry(id, { force = false, states = null } = {}) {
       slot,
       force,
     });
+    // Never recreates: a job deleted during the push gets what it pushed taken back.
     // eslint-disable-next-line no-await-in-loop
-    await jobs.update(id, patch);
+    if (!(await jobs.patch(id, patch))) {
+      // eslint-disable-next-line no-await-in-loop
+      await purge({ ...job, ...patch }).catch(() => {});
+      logger.warn({ id, slot }, 'job deleted during a publish retry, withdrawn');
+      continue;
+    }
     logger.info({ id, slot, state: patch[fields.state] }, 'publish retry finished');
   }
 }

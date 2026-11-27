@@ -228,8 +228,29 @@ async function premiumFlipRace() {
   srv.close();
 }
 
+async function animatedFrames() {
+  console.log('M: an animated image is judged on more than its first frame');
+  const id = '01J00000000000000000ANMATE';
+  const file = `${id}.webp`;
+  const w = 64;
+  const frame = (seed) => Buffer.from(Array.from({ length: w * w * 3 }, (_, i) => (i * seed) % 251));
+  await sharp(Buffer.concat([frame(3), frame(7), frame(11)]), { raw: { width: w, height: w * 3, channels: 3, pageHeight: w } })
+    .webp({ loop: 0 }).toFile(path.join(config.PENDING_IMAGES_DIR, file));
+  await jobs.create(id, { state: 'scanning', media_type: 'image', visibility: 'public', pending_file: file });
+
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    return calls === 1 ? 0.1 : 0.99;
+  };
+  await processor.finalize(id);
+  ok('a later explicit frame rejects the upload', (await jobs.get(id)).state === 'rejected');
+  ok('more than one frame was classified', calls > 1);
+}
+
 (async () => {
   await imageFormats();
+  await animatedFrames();
   await demuxers();
   await verdictCache();
   await premiumFlipRace();

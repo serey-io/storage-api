@@ -11,14 +11,22 @@ const ULID_REGEX = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 function jobPath(id) {
   if (!ULID_REGEX.test(id)) {
-    throw Object.assign(new Error('Invalid video id'), { status: 400 });
+    throw Object.assign(new Error('Invalid job id'), { status: 400 });
   }
   return path.join(config.JOBS_DIR, `${id}.json`);
 }
 
+// Temp file then rename: a crash or a full disk mid-write leaves the old
+// record, never a truncated one.
+async function write(file, job) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify(job, null, 2));
+  await fsp.rename(tmp, file);
+}
+
 async function create(id, data) {
   const job = { id, created_at: new Date().toISOString(), ...data };
-  await fsp.writeFile(jobPath(id), JSON.stringify(job, null, 2));
+  await write(jobPath(id), job);
   return job;
 }
 
@@ -50,7 +58,7 @@ async function update(id, patch) {
   return serially(id, async () => {
     const job = (await get(id)) || { id };
     const next = { ...job, ...patch, updated_at: new Date().toISOString() };
-    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    await write(file, next);
     return next;
   });
 }
@@ -64,7 +72,7 @@ async function patch(id, patch) {
     const job = await get(id);
     if (!job) return null;
     const next = { ...job, ...patch, updated_at: new Date().toISOString() };
-    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    await write(file, next);
     return next;
   });
 }
@@ -77,7 +85,7 @@ async function updateWhen(id, decide) {
     const change = decide(job);
     if (!change) return null;
     const next = { ...(job || { id }), ...change, updated_at: new Date().toISOString() };
-    await fsp.writeFile(file, JSON.stringify(next, null, 2));
+    await write(file, next);
     return next;
   });
 }
@@ -113,7 +121,7 @@ function listByState(states) {
 async function usedByOther(cid, excludeId) {
   if (!cid) return false;
   try {
-    return !!(await findOther(excludeId, (job) => job.s5_cid === cid || job.s5_thumb_cid === cid));
+    return !!(await findOther(excludeId, (job) => job.s5_cid === cid || job.s5_thumb_cid === cid, { strict: true }));
   } catch {
     // Cannot prove the blob is unshared, so the caller must not delete it.
     return true;
@@ -121,7 +129,8 @@ async function usedByOther(cid, excludeId) {
 }
 
 // First other job matching `predicate`, or null. Same full scan; rare callers only.
-async function findOther(excludeId, predicate) {
+// `strict` throws on a record it cannot read, for callers that must not guess.
+async function findOther(excludeId, predicate, { strict = false } = {}) {
   const names = await fsp.readdir(config.JOBS_DIR);
   for (const name of names) {
     if (!name.endsWith('.json') || name === `${excludeId}.json`) continue;
@@ -129,7 +138,8 @@ async function findOther(excludeId, predicate) {
     try {
       // eslint-disable-next-line no-await-in-loop
       job = JSON.parse(await fsp.readFile(path.join(config.JOBS_DIR, name), 'utf8'));
-    } catch {
+    } catch (err) {
+      if (strict && err.code !== 'ENOENT') throw err;
       continue;
     }
     if (job && predicate(job)) return job;

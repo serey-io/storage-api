@@ -20,8 +20,8 @@ const app = express();
 // Hops in front of node: 2 = Cloudflare proxy + Nginx Proxy Manager.
 app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-// Signed premium links (?exp=&sig=) and archive tickets are bearer
-// credentials, so neither reaches the logs.
+// Signed premium links (?exp=&sig=), archive tickets and the X-Upload-Token
+// response header are bearer credentials, so none of them reaches the logs.
 const loggedUrl = (url) => String(url || '').split('?')[0].replace(/^\/archive\/[^/]+/, '/archive/[ticket]');
 app.use(pinoHttp({
   logger,
@@ -33,6 +33,7 @@ app.use(pinoHttp({
       delete req.params;
       return req;
     },
+    res: (res) => ({ statusCode: res.statusCode }),
   },
 }));
 

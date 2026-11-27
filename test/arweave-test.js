@@ -73,7 +73,7 @@ const check = (name, cond) => {
 const TX = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE';
 const uploads = [];
 let balance = 10n ** 9n;
-let costPerByte = 1n;
+const costPerByte = 1n;
 let failUpload = null;
 arweave.balance = async () => balance;
 arweave.cost = async (bytes) => BigInt(bytes) * costPerByte;

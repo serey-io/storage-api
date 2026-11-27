@@ -50,7 +50,7 @@ setInterval(() => {
 }, 60 * 60 * 1000).unref();
 
 app.listen(config.PORT, () => {
-  logger.info({ port: config.PORT, base_url: config.PUBLIC_BASE_URL }, 'serey video storage api started');
+  logger.info({ port: config.PORT, base_url: config.PUBLIC_BASE_URL }, 'storage api started');
 
   // Deferred: listByState parses every job file synchronously, and these jobs
   // are already serving correctly, so nothing waits on this.

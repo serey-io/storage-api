@@ -333,6 +333,5 @@ module.exports = {
   stat,
   getToFile,
   unpin,
-  downloadUrl,
   fetchBlob,
 };

@@ -5,11 +5,27 @@ const config = require('../config');
 const jobs = require('../services/jobs');
 const mirror = require('../services/mirror');
 const cdnCache = require('../services/cdn');
+const s5 = require('../services/s5');
 const scan = require('../services/scan');
 const forever = require('../services/forever');
 const { requireUploadKey, isAuthorized, matchesUploadToken } = require('../middleware/auth');
 
 // Builds the status/delete router for one media type (video, audio, image).
+// Every URL the edge may hold this job's bytes under: its own, the local and
+// /cdn forms of the file, the poster, and the S5 blobs that peers fetch.
+function cachedUrls(kind, id, job) {
+  const file = String(job.url || '').split('?')[0].split('/').pop();
+  const urls = [job.url, job.thumbnail_url, `${config.PUBLIC_BASE_URL}/thumbnails/${id}.jpg`];
+  if (/^[0-9A-HJKMNP-TV-Z]{26}\.[A-Za-z0-9]{1,5}$/.test(file)) {
+    urls.push(`${config.PUBLIC_BASE_URL}/${kind}/${file}`, mirror.publicUrl('s5', kind, file));
+  }
+  for (const cid of [job.s5_cid, job.s5_thumb_cid]) {
+    const key = s5.blobKeyFor(cid);
+    if (key) urls.push(`${config.PUBLIC_BASE_URL}/blob/${key}`, `${config.PUBLIC_BASE_URL}/blob/${key}.obao`);
+  }
+  return urls;
+}
+
 // `fields` are the job columns that type reports; `files` lists every path
 // the bytes could occupy -- public, premium, and still at the scan gate.
 const MEDIA_TYPES = { images: 'image', videos: 'video', audio: 'audio' };
@@ -120,7 +136,7 @@ function makeRouter(kind) {
 
       // After the bytes are gone, so a purge can never beat the deletion and
       // let the edge re-cache what it just dropped.
-      const cdn = await cdnCache.purge([job.url, job.thumbnail_url]);
+      const cdn = await cdnCache.purge(cachedUrls(kind, id, job));
 
       await jobs.remove(id);
       return res.json({ deleted: id, storage, cdn });

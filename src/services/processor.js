@@ -21,6 +21,19 @@ const WEBM_AUDIO_CODECS = ['opus', 'vorbis'];
 // into a served dir. The gate is at publication, not the storage push --
 // exposure comes from serving the bytes, local disk included.
 
+// A re-encode runs at a fraction of real time on a small server; a fixed cap
+// killed every long upload that MAX_DURATION_SEC allows.
+const transcodeTimeout = (durationSec) => Math.max(30 * 60, durationSec * 3) * 1000;
+
+// What a failed conversion leaves behind: `.<id>.tmp.<ext>` in the pending dirs.
+async function removeTemps(id) {
+  const dirs = [config.PENDING_VIDEOS_DIR, config.PENDING_AUDIO_DIR, config.PENDING_IMAGES_DIR, config.PENDING_THUMBS_DIR];
+  await Promise.all(dirs.map(async (dir) => {
+    const names = await fsp.readdir(dir).catch(() => []);
+    await Promise.all(names.filter((n) => n.startsWith(`.${id}.tmp`)).map((n) => fsp.rm(path.join(dir, n), { force: true })));
+  }));
+}
+
 function tusFilePath(id) {
   return path.join(config.TUS_DIR, id);
 }
@@ -94,8 +107,8 @@ async function convertVideo(id, src, probe, strip) {
       : 'matroska';
     await withOneRetry(id, () => ffmpeg.remuxWebm(src, tmpPath, { ...strip, container }));
   } else if (needsTranscode) {
-    await jobs.update(id, { processing_mode: 'transcode' });
-    await withOneRetry(id, () => ffmpeg.transcodeToH264(src, tmpPath, strip));
+    await jobs.patch(id, { processing_mode: 'transcode' });
+    await withOneRetry(id, () => ffmpeg.transcodeToH264(src, tmpPath, { ...strip, timeoutMs: transcodeTimeout(duration) }));
   } else {
     await withOneRetry(id, () => ffmpeg.remuxToMp4(src, tmpPath, strip));
   }
@@ -132,7 +145,7 @@ async function convertAudio(id, src, probe, strip) {
   const ext = '.m4a';
   const pendingPath = path.join(config.PENDING_AUDIO_DIR, `${id}${ext}`);
   const tmpPath = path.join(config.PENDING_AUDIO_DIR, `.${id}.tmp${ext}`);
-  await withOneRetry(id, () => ffmpeg.transcodeToAac(src, tmpPath, strip));
+  await withOneRetry(id, () => ffmpeg.transcodeToAac(src, tmpPath, { ...strip, timeoutMs: transcodeTimeout(duration) }));
   await fsp.rename(tmpPath, pendingPath);
 
   return { pending_file: `${id}${ext}`, pending_thumb: null, duration_sec: Math.round(duration) };
@@ -200,8 +213,35 @@ async function runScan(id, job) {
   }
 
   const result = await scan.scanFile({ filePath: target, mediaType: job.media_type, immutable });
-  if (!isVideo) return result;
+  if (!isVideo) return withImageFrames(job, result, immutable);
   return withSampledFrames(id, job, result, immutable);
+}
+
+// An animated image publishes every frame, so a clean first frame must not clear the rest.
+async function withImageFrames(job, primary, immutable) {
+  if (primary.verdict === scan.VERDICT.REJECT) return primary;
+  const file = pendingPaths(job).file;
+  const pages = await image.pageCount(file).catch(() => 1);
+  if (pages < 2) return primary;
+
+  const picks = [...new Set([1, 2, 3, 4].map((i) => Math.floor(((pages - 1) * i) / 4)))].filter((n) => n > 0);
+  let worst = primary;
+  for (const page of picks) {
+    const framePath = path.join(config.PENDING_THUMBS_DIR, `.${job.id}.p${page}.png`);
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await image.extractPage(file, page, framePath);
+      // eslint-disable-next-line no-await-in-loop
+      const r = await scan.scanFile({ filePath: framePath, mediaType: 'image', immutable });
+      if (r.verdict === scan.VERDICT.REJECT || (r.score ?? -1) > (worst.score ?? -1)) worst = r;
+    } finally {
+      // eslint-disable-next-line no-await-in-loop
+      await fsp.rm(framePath, { force: true });
+    }
+    if (worst.verdict === scan.VERDICT.REJECT) break;
+  }
+  // Keep the first frame's fingerprint: that is what a takedown blocklists.
+  return { ...worst, phash: primary.phash };
 }
 
 // Scans a few more frames, keeps the worst verdict -- catches a clean intro
@@ -293,8 +333,9 @@ async function publishCleared(id, job) {
     ? `${config.PUBLIC_BASE_URL}/media/${kind}/${file}`
     : `${config.PUBLIC_BASE_URL}/${kind}/${file}`;
 
-  await jobs.update(id, {
+  const ready = await jobs.patch(id, {
     state: 'ready',
+    error: null,
     url: visibility === 'private' ? localUrl : published.url || localUrl,
     ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
     pending_file: null,
@@ -303,19 +344,43 @@ async function publishCleared(id, job) {
     ...thumbPatch,
   });
 
+  // Deleted while it was being published: take back what this run just put out.
+  if (!ready) {
+    await Promise.all([finalPath, thumbPath].filter(Boolean).map((p) => fsp.rm(p, { force: true })));
+    await mirror.purge({ ...job, ...published.patch, ...thumbPatch }).catch((err) => {
+      logger.error({ id, err: err.message }, 'could not withdraw media deleted mid-publish');
+    });
+    logger.warn({ id }, 'media deleted while publishing, withdrawn');
+    return;
+  }
+
   logger.info(
     { id, kind, visibility, backend: published.patch[mirror.SLOTS.main.backend] },
     'media ready',
   );
 }
 
+// The hourly sweep re-queues every job still 'scanning', which includes one
+// whose publish is running right now; a second run would find its file moved.
+const finalizing = new Set();
+
 async function finalize(id) {
+  if (finalizing.has(id)) return;
+  finalizing.add(id);
+  try {
+    await finalizeOnce(id);
+  } finally {
+    finalizing.delete(id);
+  }
+}
+
+async function finalizeOnce(id) {
   const job = await jobs.get(id);
   if (!job || !job.pending_file) return;
 
   // No bytes, nothing to scan -- avoids re-running and synthesizing a verdict for a missing file.
   if (!(await exists(pendingPaths(job).file))) {
-    await jobs.update(id, {
+    await jobs.patch(id, {
       state: 'failed',
       error: 'pending_file_missing',
       pending_file: null,
@@ -335,7 +400,7 @@ async function finalize(id) {
     if (scan.enabled() && !config.SCAN_FAIL_OPEN) {
       // An outage that delays uploads is cheaper than a bad file going live on
       // a backend that cannot retract it.
-      await jobs.update(id, { state: 'scanning', scan_error: err.message });
+      await jobs.patch(id, { state: 'scanning', scan_error: err.message });
       logger.error({ id, err: err.message }, 'scan failed, holding upload (fail closed)');
       return;
     }
@@ -360,18 +425,22 @@ async function finalize(id) {
 
   // Verdict persisted before acted on, so a failure while acting isn't mistaken for a failure to decide.
   if (result.verdict === scan.VERDICT.REJECT) {
-    await jobs.update(id, {
+    await jobs.patch(id, {
       ...patch, state: 'rejected', error: 'rejected_by_scan',
     });
     await discardPending(job);
-    await jobs.update(id, { pending_file: null, pending_thumb: null });
+    await jobs.patch(id, { pending_file: null, pending_thumb: null });
     logger.warn({ id, labels: result.labels, matched: result.matched }, 'upload rejected by scan');
     return;
   }
 
   // The scan can take seconds, and a premium flip in that window is recorded
   // on the job; publishing from the record read before the scan made it public.
-  const current = await jobs.update(id, patch);
+  const current = await jobs.patch(id, patch);
+  if (!current) {
+    await discardPending(job);
+    return;
+  }
   // Outside the scan guard on purpose: a throw here leaves the job in
   // 'scanning' for the boot sweep to retry (publishCleared is idempotent).
   await publishCleared(id, current);
@@ -383,9 +452,9 @@ async function convert(id) {
   const src = tusFilePath(id);
   try {
     const job = await jobs.get(id);
-    await jobs.update(id, { state: 'processing' });
+    await jobs.patch(id, { state: 'processing' });
 
-    // Set for anonymous accounts' uploads (see src/tus.js).
+    // On for every upload unless it opts out (see src/tus.js).
     const strip = { stripMetadata: Boolean(job && job.strip_metadata) };
 
     let meta;
@@ -423,19 +492,25 @@ async function convert(id) {
 
     // State first: a crash between deleting the source and recording the new
     // state left recovery retrying a source that was already gone.
-    await jobs.update(id, {
+    const queued = await jobs.patch(id, {
       state: 'scanning',
       filename: (job && job.filename) || null,
       ...meta,
     });
     await fsp.rm(src, { force: true });
     await fsp.rm(`${src}.json`, { force: true });
+    // Deleted while it converted: the record is gone, so the output must go too.
+    if (!queued) {
+      await discardPending({ ...job, ...meta }).catch(() => {});
+      return;
+    }
     queue.push(() => finalize(id), queue.SCAN_LANE);
   } catch (err) {
     logger.error({ id, err: err.message }, 'processing failed');
+    await removeTemps(id).catch(() => {});
     await fsp.rm(src, { force: true }).catch(() => {});
     await fsp.rm(`${src}.json`, { force: true }).catch(() => {});
-    await jobs.update(id, { state: 'failed', error: err.code || 'processing_error' });
+    await jobs.patch(id, { state: 'failed', error: err.code || 'processing_error' });
   }
 }
 
@@ -477,4 +552,4 @@ function recoverOnBoot() {
     });
 }
 
-module.exports = { enqueue, finalize, discardPending, recoverOnBoot, sweepHeld };
+module.exports = { enqueue, finalize, recoverOnBoot, sweepHeld };

@@ -67,7 +67,7 @@ const tusServer = new Server({
     expirationPeriodInMilliseconds: config.UPLOAD_EXPIRY_MS,
   }),
   namingFunction: () => randomId(),
-  generateUrl(req, { proto, host, path: p, id }) {
+  generateUrl(req, { path: p, id }) {
     return `${config.PUBLIC_BASE_URL}${p}/${id}`;
   },
 
@@ -93,7 +93,7 @@ const tusServer = new Server({
     if (!isVideo && !isAudio && !isImage) {
       throw {
         status_code: 415,
-        body: 'Unsupported file type. Allowed video: mp4, mov, mkv, webm, avi. Allowed audio: mp3, wav, m4a, aac, ogg, opus, flac. Allowed image: jpg, png, webp, gif, tiff, avif, heic',
+        body: 'Unsupported file type. Allowed video: mp4, mov, mkv, webm, avi, m4v. Allowed audio: mp3, wav, m4a, aac, ogg, opus, flac. Allowed image: jpg, png, webp, gif, tiff, avif, heic',
       };
     }
     if (!upload.size) {

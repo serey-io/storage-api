@@ -147,4 +147,4 @@ async function open(found, { range } = {}) {
   return { upstream, status: upstream.status, headers: upstream.headers };
 }
 
-module.exports = { locate, size, open, KINDS, FILE_RE, contentTypeFor };
+module.exports = { locate, size, open, contentTypeFor };

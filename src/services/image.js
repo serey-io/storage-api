@@ -94,6 +94,16 @@ async function normalise(srcPath, destPath, meta) {
   return ext;
 }
 
+// One frame of an animated image as a still, for the scan.
+async function extractPage(srcPath, page, destPath) {
+  await sharp(srcPath, { ...baseOptions(), page }).png().toFile(destPath);
+}
+
+async function pageCount(filePath) {
+  const { pages } = await sharp(filePath, baseOptions()).metadata();
+  return pages || 1;
+}
+
 // Dimensions actually published, which differ from the input when the cap or an EXIF rotation applied.
 async function publishedSize(filePath) {
   const { width, height } = await sharp(filePath, baseOptions()).metadata();
@@ -101,5 +111,5 @@ async function publishedSize(filePath) {
 }
 
 module.exports = {
-  probe, sniff, normalise, extensionFor, publishedSize,
+  probe, normalise, extensionFor, publishedSize, extractPage, pageCount,
 };

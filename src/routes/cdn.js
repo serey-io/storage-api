@@ -1,5 +1,5 @@
 const express = require('express');
-const { Readable } = require('stream');
+const { Readable, pipeline } = require('stream');
 const config = require('../config');
 const resolve = require('../services/resolve');
 const arweave = require('../services/arweave');
@@ -86,7 +86,13 @@ router.all('/:kind/:file', async (req, res) => {
     if (upstream.body) await upstream.body.cancel().catch(() => {});
     return res.end();
   }
-  return Readable.fromWeb(upstream.body).pipe(res);
+  // pipeline, not pipe: a node that drops mid-body must not crash the process,
+  // and a viewer who leaves must close the upstream fetch too.
+  return pipeline(Readable.fromWeb(upstream.body), res, (err) => {
+    if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      logger.warn({ file: req.params.file, err: err.message }, 'cdn stream ended early');
+    }
+  });
 });
 
 module.exports = router;

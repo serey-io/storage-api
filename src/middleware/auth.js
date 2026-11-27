@@ -75,5 +75,4 @@ module.exports = {
   requireUploadKey,
   requireModerationKey,
   requireArweaveKey,
-  safeEqual,
 };

@@ -35,8 +35,14 @@ const normalizeId = (req, res, next) => {
   return next();
 };
 
+// Express 4 does not catch a rejected promise from async middleware.
 const loadDoc = async (req, res, next) => {
-  const job = await jobs.get(req.docId);
+  let job;
+  try {
+    job = await jobs.get(req.docId);
+  } catch (err) {
+    return next(err);
+  }
   if (!job || job.media_type !== 'document') {
     return res.status(404).json({ error: 'Not found' });
   }
@@ -133,6 +139,7 @@ router.get('/:id', requireUploadKey, normalizeId, loadDoc, async (req, res, next
     return res.sendFile(filePath, NO_MTIME);
   } catch (err) {
     if (err.status === 502) return res.status(502).json({ error: err.message });
+    if (err.status === 404) return res.status(404).json({ error: err.code || 'not_found' });
     return next(err);
   }
 });
@@ -153,7 +160,7 @@ const foreverLimiter = rateLimit({
   message: { error: 'Too many permanent-storage requests, try again later' },
 });
 
-router.post('/:id/arweave', foreverLimiter, requireArweaveKey, normalizeId, loadDoc, async (req, res, next) => {
+router.post('/:id/arweave', foreverLimiter, requireArweaveKey, normalizeId, loadDoc, async (req, res) => {
   if (!arweave.enabled()) return res.status(503).json({ error: 'arweave_not_configured' });
   const job = req.docJob;
   if (job.state !== 'ready') return res.status(409).json({ error: 'not_published', state: job.state });
@@ -185,6 +192,10 @@ router.delete('/:id', requireUploadKey, normalizeId, loadDoc, async (req, res, n
     const requester = req.headers['x-delete-owner'];
     if (requester && job.owner && requester !== job.owner) {
       return res.status(403).json({ error: 'Not the owner of this document' });
+    }
+    // A Turbo upload cannot be called back; "deleted" now would be wrong once it lands.
+    if (forever.documentInFlight(req.docId)) {
+      return res.status(409).json({ error: 'arweave_upload_in_progress', message: 'A permanent copy is being written; retry in a moment' });
     }
 
     await fsp.rm(pathFor(req.docId), { force: true });

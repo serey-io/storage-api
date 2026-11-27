@@ -19,7 +19,7 @@ const router = express.Router();
 | streamed straight from wherever the bytes live (S5, s3d, local disk) with
 | nothing buffered to memory or staged on disk.
 |
-| Two steps, the same shape as the direct creator upload in routes/tus.js:
+| Two steps, the same shape as the direct creator upload in src/tus.js:
 |
 |   POST /archive          master key, returns a ticket
 |   GET  /archive/:ticket  no key, the browser follows this as a plain link
@@ -278,6 +278,15 @@ router.get('/:ticket', async (req, res) => {
 
   const zip = new yazl.ZipFile();
   const { folder, entries } = ticket;
+  const sources = [];
+  // yazl listens for neither: an entry that fails mid-archive (a file deleted
+  // since the ticket, an S5 error) must end this download, not the process.
+  const fail = (err) => {
+    logger.error({ folder, err: err.message }, 'archive entry failed');
+    res.destroy(err);
+  };
+  zip.on('error', fail);
+  res.on('close', () => sources.forEach((s) => s.destroy()));
 
   /*
   | Entries sit at the root of the zip, not inside a folder of their own.
@@ -288,10 +297,12 @@ router.get('/:ticket', async (req, res) => {
   | files. The name lives on the zip; the contents stay flat.
   */
   for (const entry of entries) {
+    const source = lazyStream(entry).on('error', fail);
+    sources.push(source);
     zip.addReadStream(
       // Lazily opened by yazl, one at a time and in order, so only the entry
       // being written is ever in flight.
-      lazyStream(entry),
+      source,
       entry.path,
       { size: entry.bytes, compress: false, mtime: new Date(0), mode: 0o100644 },
     );

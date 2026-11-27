@@ -74,7 +74,7 @@ router.post('/:kind/:file/visibility', requireUploadKey, async (req, res) => {
     return res.status(400).json({ error: 'Invalid media reference' });
   }
 
-  const { dirs, id, ext, file } = parsed;
+  const { dirs, id, file } = parsed;
   const from = path.join(target === 'private' ? dirs.public : dirs.private, file);
   const to = path.join(target === 'private' ? dirs.private : dirs.public, file);
 
@@ -98,6 +98,10 @@ router.post('/:kind/:file/visibility', requireUploadKey, async (req, res) => {
           'This file was published to public storage and cannot be made premium. '
           + 'Re-upload it as premium to paywall it.',
       });
+    }
+    // A /promote push in flight would land a CID on bytes the flip just paywalled.
+    if (job && [job[mirror.SLOTS.main.state], job[mirror.SLOTS.thumb.state]].includes('pending')) {
+      return res.status(409).json(PUBLISHING);
     }
   }
 
@@ -481,7 +485,7 @@ router.get('/:kind/:file', async (req, res) => {
     return res.status(400).json({ error: 'Invalid media reference' });
   }
 
-  const { dirs, ext, file } = parsed;
+  const { dirs, file } = parsed;
   const object_path = `${req.params.kind}/${file}`;
 
   const result = verify({

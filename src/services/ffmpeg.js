@@ -78,7 +78,7 @@ async function transcodeToH264(srcPath, destPath, opts) {
     '-movflags', '+faststart',
     '-f', 'mp4',
     destPath,
-  ], 30 * 60 * 1000);
+  ], (opts && opts.timeoutMs) || 30 * 60 * 1000);
 }
 
 // Re-encode any input audio to AAC in an M4A container for universal browser
@@ -96,7 +96,7 @@ async function transcodeToAac(srcPath, destPath, opts) {
     '-movflags', '+faststart',
     '-f', 'mp4',
     destPath,
-  ], 30 * 60 * 1000);
+  ], (opts && opts.timeoutMs) || 30 * 60 * 1000);
 }
 
 // WebM already plays everywhere, so this only keeps the first video and audio
