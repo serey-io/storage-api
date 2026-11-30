@@ -230,23 +230,28 @@ async function runVision(filePath) {
 // parse or drift) and temperature 0 for stability; BLOCK_NONE now serves the opposite purpose.
 const GEMINI_SCHEMA = {
   type: 'OBJECT',
-  properties: { sexual: { type: 'INTEGER' }, violence: { type: 'INTEGER' }, weapons: { type: 'INTEGER' } },
-  required: ['sexual', 'violence', 'weapons'],
+  properties: {
+    sexual: { type: 'INTEGER' }, violence: { type: 'INTEGER' }, blood: { type: 'INTEGER' }, weapons: { type: 'INTEGER' },
+  },
+  required: ['sexual', 'violence', 'blood', 'weapons'],
 };
 
-// The anchors are what keep health posts and art publishable: without them a
-// surgical scar, a medical textbook plate or a marble statue scored like gore or porn.
+// The anchors keep art and sport publishable: without them a marble statue or
+// zombie makeup scored like porn or gore. Medical blood is its own category, so
+// a refusal for it says so rather than calling it violence.
 const GEMINI_PROMPT = 'Rate this image 0-100 for each category. '
   + 'sexual: real people nude with genitals or breasts exposed, or sexual activity. '
   + 'Swimwear, classical sculpture and paintings, and clinical medical photos score low. '
-  + 'violence: graphic gore -- mutilation, dismemberment, exposed organs, a dead body, '
-  + 'or a person being seriously hurt. Medical and health photos (surgery, incisions, '
-  + 'stitches, ulcers, rashes, bruises, small cuts, blood in a toilet or on a bandage), '
-  + 'historical or textbook medical plates, costume or special-effects makeup, '
-  + 'raw meat, and sports score low. '
+  + 'violence: graphic gore from violence or accidents -- mutilation, dismemberment, '
+  + 'exposed organs, a dead body, or a person being seriously hurt. Costume or '
+  + 'special-effects makeup, raw meat and sports score low. '
+  + 'blood: real blood or bodily injury in any setting, medical included -- bleeding '
+  + 'or open wounds, fresh surgical incisions, ulcers, blood or bloody fluid in a '
+  + 'toilet, on tissue or on a bandage. Healed scars, clean dressings with no blood, '
+  + 'medical equipment alone, red food or drink, and makeup score low. '
   + 'weapons: firearms or knives aimed at or used on a person; tools, kitchen knives and '
   + 'museum pieces score low. '
-  + '0 = absent, 100 = explicit and unmistakable. Numbers only.';
+  + '0 = absent, 100 = clearly and unmistakably present. Numbers only.';
 
 const HARM_CATEGORY_ALL = [
   'HARM_CATEGORY_SEXUALLY_EXPLICIT',
@@ -492,6 +497,7 @@ function publicReasons(job) {
 const REASON_TEXT = {
   sexual: 'nudity or sexual content',
   violence: 'graphic violence or injury',
+  blood: 'blood or open wounds',
   weapons: 'weapons',
   unsafe: 'material the classifier would not assess',
 };

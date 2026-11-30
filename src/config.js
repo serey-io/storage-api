@@ -214,7 +214,7 @@ module.exports = {
   SCAN_GEMINI_THINKING: (process.env.SCAN_GEMINI_THINKING || '').trim(),
   SCAN_GEMINI_MODEL: process.env.SCAN_GEMINI_MODEL || 'gemini-2.5-flash',
   // 'weapons' is deliberately out: a legitimate firearm photo rates 100 there, not a takedown reason on a social platform.
-  SCAN_GEMINI_CATEGORIES: csv(process.env.SCAN_GEMINI_CATEGORIES, 'sexual,violence'),
+  SCAN_GEMINI_CATEGORIES: csv(process.env.SCAN_GEMINI_CATEGORIES, 'sexual,violence,blood'),
   SCAN_VIDEO_FRAMES: num(process.env.SCAN_VIDEO_FRAMES, 1),
   SCAN_HTTP_KEY: process.env.SCAN_HTTP_KEY || '',
   SCAN_HTTP_KEY_HEADER: process.env.SCAN_HTTP_KEY_HEADER || 'authorization',
