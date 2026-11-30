@@ -38,6 +38,7 @@ process.env.PUBLIC_BASE_URL = 'http://localhost:8080';
 process.env.S5_ENABLED = 'false';
 process.env.SIA_ENABLED = 'false';
 process.env.SCAN_ENABLED = 'true';
+process.env.SCAN_UPLOADS = 'true';
 process.env.SCAN_PROVIDERS = 'phash,http';
 process.env.SCAN_HTTP_URL = 'http://127.0.0.1:1/classify';
 process.env.SCAN_REJECT_SCORE = '0.6';

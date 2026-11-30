@@ -50,6 +50,7 @@ process.env.S5_AUTH_TOKEN = 'tok';
 process.env.S5_EXPOSE_CID = 'true';
 process.env.S5_TYPES = 'image,video';
 process.env.SCAN_ENABLED = 'true';
+process.env.SCAN_UPLOADS = 'true';
 process.env.SCAN_PROVIDERS = 'phash';
 process.env.SCAN_BLOCKLIST_PATH = path.join(root, 'blocklist.txt');
 process.env.SCAN_CACHE_PATH = path.join(root, 'scan-cache.json');

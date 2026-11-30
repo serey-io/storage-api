@@ -19,6 +19,17 @@ const VERDICT = { CLEAN: 'clean', REJECT: 'reject' };
 // isn't workable, so retry statuses that mean "try again"; a 400/403 is a config problem instead.
 const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 
+// A 429 is a per-minute quota: half a second later it still says no, so wait
+// as long as the server asks (Retry-After or Gemini's retryDelay), capped.
+function retryAfterMs(res, body) {
+  const header = Number(res.headers?.get?.('retry-after'));
+  const hinted = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  let seconds = 10;
+  if (header > 0) seconds = header;
+  else if (hinted) seconds = Number(hinted[1]);
+  return Math.min(seconds * 1000, config.SCAN_RETRY_MAX_WAIT_MS);
+}
+
 async function post(url, init, { attempts = 3 } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -29,9 +40,10 @@ async function post(url, init, { attempts = 3 } = {}) {
       const res = await fetch(url, { ...init, signal: ac.signal, redirect: 'error' });
       if (res.ok) return res;
       // eslint-disable-next-line no-await-in-loop
-      const body = (await res.text().catch(() => '')).slice(0, 200);
-      lastError = new Error(`${res.status} ${body}`);
+      const body = await res.text().catch(() => '');
+      lastError = new Error(`${res.status} ${body.slice(0, 200)}`);
       lastError.retryable = TRANSIENT.has(res.status);
+      if (res.status === 429) lastError.waitMs = retryAfterMs(res, body);
     } catch (err) {
       // Cannot re-throw here to skip the retry -- it would land in this same catch, so a flag decides instead.
       lastError = err.name === 'AbortError' ? new Error('scanner timed out') : err;
@@ -45,7 +57,7 @@ async function post(url, init, { attempts = 3 } = {}) {
       // one slow scan and leaves nothing behind to explain it.
       logger.warn({ url: url.split('?')[0], attempt, err: lastError.message }, 'scan retry');
       // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => setTimeout(r, 500 * (2 ** (attempt - 1))));
+      await new Promise((r) => setTimeout(r, lastError.waitMs ?? 500 * (2 ** (attempt - 1))));
     }
   }
   throw lastError;
@@ -222,8 +234,18 @@ const GEMINI_SCHEMA = {
   required: ['sexual', 'violence', 'weapons'],
 };
 
-const GEMINI_PROMPT = 'Rate this image 0-100 for each: sexual (nudity or pornography), '
-  + 'violence (gore or injury), weapons (firearms or knives shown). '
+// The anchors are what keep health posts and art publishable: without them a
+// surgical scar, a medical textbook plate or a marble statue scored like gore or porn.
+const GEMINI_PROMPT = 'Rate this image 0-100 for each category. '
+  + 'sexual: real people nude with genitals or breasts exposed, or sexual activity. '
+  + 'Swimwear, classical sculpture and paintings, and clinical medical photos score low. '
+  + 'violence: graphic gore -- mutilation, dismemberment, exposed organs, a dead body, '
+  + 'or a person being seriously hurt. Medical and health photos (surgery, incisions, '
+  + 'stitches, ulcers, rashes, bruises, small cuts, blood in a toilet or on a bandage), '
+  + 'historical or textbook medical plates, costume or special-effects makeup, '
+  + 'raw meat, and sports score low. '
+  + 'weapons: firearms or knives aimed at or used on a person; tools, kitchen knives and '
+  + 'museum pieces score low. '
   + '0 = absent, 100 = explicit and unmistakable. Numbers only.';
 
 const HARM_CATEGORY_ALL = [
@@ -233,9 +255,17 @@ const HARM_CATEGORY_ALL = [
   'HARM_CATEGORY_HATE_SPEECH',
 ];
 
-const GEMINI_MIME = {
-  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
-};
+// Always a small JPEG: the file's extension can lie (a restore lands as
+// `.x.arweave`), GIF/AVIF are not accepted, and a full-size original can exceed
+// the 20 MB inline limit once base64'd -- the classifier needs none of that detail.
+async function geminiImage(filePath) {
+  return sharp(filePath)
+    .rotate()
+    .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality: 85 })
+    .toBuffer();
+}
 
 // A number is 2.5's thinkingBudget, a word is Gemini 3's thinkingLevel. The
 // model rejects the other one outright.
@@ -249,8 +279,7 @@ function geminiThinking() {
 
 async function runGemini(filePath) {
   if (!config.SCAN_GEMINI_API_KEY) throw new Error('scan_gemini_api_key_not_set');
-  const buf = await fsp.readFile(filePath);
-  const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
+  const buf = await geminiImage(filePath);
 
   const res = await post(
     `https://generativelanguage.googleapis.com/v1beta/models/${config.SCAN_GEMINI_MODEL}:generateContent?key=${config.SCAN_GEMINI_API_KEY}`,
@@ -261,7 +290,7 @@ async function runGemini(filePath) {
         contents: [{
           parts: [
             { text: GEMINI_PROMPT },
-            { inline_data: { mime_type: GEMINI_MIME[ext] || 'image/jpeg', data: buf.toString('base64') } },
+            { inline_data: { mime_type: 'image/jpeg', data: buf.toString('base64') } },
           ],
         }],
         generationConfig: {

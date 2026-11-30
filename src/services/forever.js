@@ -9,6 +9,9 @@ const mirror = require('./mirror');
 const s5 = require('./s5');
 const arweave = require('./arweave');
 const resolve = require('./resolve');
+const scan = require('./scan');
+const ffmpeg = require('./ffmpeg');
+const { scanMedia } = require('./scanmedia');
 const logger = require('./logger');
 const { exists } = require('../utils/fs');
 
@@ -74,13 +77,35 @@ async function refusal(job, { kind } = {}) {
 
 function publicFields(job) {
   if (!job || !job.arweave_state) return {};
+  const refused = job.arweave_state === 'failed' && job.arweave_error === 'scan_rejected';
+  const asRejected = { state: 'rejected', media_type: job.media_type, scan_labels: job.arweave_scan_labels };
   return {
     arweave_state: job.arweave_state,
     arweave_id: job.arweave_id || null,
     arweave_url: job.arweave_id ? arweave.gatewayUrl(job.arweave_id) : null,
     // The caller tells the author why; a code (arweave_credits_low) or a message.
     arweave_error: job.arweave_state === 'failed' ? job.arweave_error || null : null,
+    ...(refused ? { arweave_reasons: scan.publicReasons(asRejected), arweave_message: scan.publicMessage(asRejected) } : {}),
   };
+}
+
+// The one copy nobody can take down, so it alone passes the scan gate. Always
+// fail closed, whatever SCAN_FAIL_OPEN says: a wrong pass here is permanent.
+async function scanForever(job, filePath) {
+  if (!scan.enabled() || !['image', 'video'].includes(job.media_type)) return null;
+  const framesDir = config.PENDING_THUMBS_DIR;
+  await fsp.mkdir(framesDir, { recursive: true });
+  const thumb = job.media_type === 'video' ? path.join(framesDir, `.${job.id}.forever.jpg`) : null;
+  try {
+    if (thumb) await ffmpeg.makeThumbnail(filePath, thumb, Math.min(3, (job.duration_sec || 0) / 2));
+    return await scanMedia(job, {
+      file: filePath, thumb, immutable: true, framesDir,
+    });
+  } catch (err) {
+    throw Object.assign(new Error(`scan_unavailable: ${err.message}`), { code: 'scan_unavailable' });
+  } finally {
+    if (thumb) await fsp.rm(thumb, { force: true });
+  }
 }
 
 // Reuses another job's data item when the bytes are identical: S5 already
@@ -169,6 +194,22 @@ async function archive(id) {
   let source = null;
   try {
     job = await ensureOnS5(id, job);
+    source = await sourceFor(job, file);
+
+    const verdict = await scanForever(job, source.filePath);
+    if (verdict) {
+      await jobs.patch(id, {
+        scan_phash: verdict.phash || null,
+        arweave_scan_score: verdict.score,
+        arweave_scan_labels: verdict.labels || [],
+        arweave_scan_providers: verdict.providers || [],
+      });
+      if (verdict.verdict === scan.VERDICT.REJECT) {
+        logger.warn({ id, labels: verdict.labels }, 'forever: refused by scan');
+        await jobs.patch(id, { arweave_state: 'failed', arweave_error: 'scan_rejected' });
+        return;
+      }
+    }
 
     const reused = await existingIdForCid(job.s5_cid, id);
     if (reused) {
@@ -179,7 +220,6 @@ async function archive(id) {
       return;
     }
 
-    source = await sourceFor(job, file);
     const { size } = source;
     if (config.ARWEAVE_MAX_BYTES > 0 && size > config.ARWEAVE_MAX_BYTES) {
       throw new Error(`over_permanence_cap: ${size} > ${config.ARWEAVE_MAX_BYTES}`);

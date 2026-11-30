@@ -61,6 +61,7 @@ router.get('/stats', async (req, res, next) => {
     });
     return res.json({
       scanning_enabled: scan.enabled(),
+      scan_uploads: config.SCAN_UPLOADS,
       providers: config.SCAN_PROVIDERS,
       fail_open: config.SCAN_FAIL_OPEN,
       thresholds: {

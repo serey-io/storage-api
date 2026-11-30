@@ -588,6 +588,68 @@ async function main() {
     check('the rate answers USD and winc per GiB', r.status === 200 && r.json.usd_per_gib === 51.2 && r.json.winc_per_gib === '1000000000000');
   }
 
+  // --- the scan gate guards the permanent copy ---
+  {
+    const sharp = require('sharp');
+    const keep = {
+      enabled: config.SCAN_ENABLED, providers: config.SCAN_PROVIDERS, key: config.SCAN_GEMINI_API_KEY, cache: config.SCAN_CACHE_ENABLED,
+    };
+    Object.assign(config, {
+      SCAN_ENABLED: true, SCAN_PROVIDERS: ['phash', 'gemini'], SCAN_GEMINI_API_KEY: 'k', SCAN_CACHE_ENABLED: false,
+    });
+    const realFetch = global.fetch;
+    let answers = [];
+    let geminiCalls = 0;
+    global.fetch = async (url, init) => {
+      if (!String(url).includes('generativelanguage')) return realFetch(url, init);
+      geminiCalls += 1;
+      const next = answers.length > 1 ? answers.shift() : answers[0];
+      if (next.status) return new Response(next.body || '', { status: next.status });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(next) }] } }] });
+    };
+    let shade = 0;
+    const scanned = () => {
+      shade += 1;
+      return sharp({ create: { width: 16, height: 16, channels: 3, background: { r: shade, g: 90, b: 40 } } }).png().toBuffer();
+    };
+
+    const before = uploads.length;
+    answers = [{ sexual: 90, violence: 0, weapons: 0 }];
+    const bad = await makeImage({ bytes: await scanned() });
+    await forever.archive(bad.id);
+    const refused = await jobs.get(bad.id);
+    check('a refused image is never paid for', uploads.length === before);
+    check('and is failed with scan_rejected', refused.arweave_state === 'failed' && refused.arweave_error === 'scan_rejected');
+    const pub = forever.publicFields(refused);
+    check('the caller gets the category, not the score',
+      pub.arweave_reasons.join() === 'sexual' && /sexual content/.test(pub.arweave_message));
+    check('its S5 copy is left alone', refused.state === 'ready' && refused.s5_cid === bad.cid);
+    check('its fingerprint is kept for a takedown', /^[0-9a-f]{16}$/.test(refused.scan_phash));
+
+    answers = [{ sexual: 0, violence: 10, weapons: 0 }];
+    const ok = await makeImage({ bytes: await scanned() });
+    await forever.archive(ok.id);
+    check('a clean image goes forever', (await jobs.get(ok.id)).arweave_state === 'published');
+
+    answers = [{ status: 503, body: 'busy' }];
+    const down = await makeImage({ bytes: await scanned() });
+    await forever.archive(down.id);
+    const held = await jobs.get(down.id);
+    check('a scanner outage fails closed, unpaid',
+      held.arweave_state === 'failed' && held.arweave_error === 'scan_unavailable' && !held.arweave_id);
+
+    geminiCalls = 0;
+    answers = [{ status: 429, body: '{"retryDelay": "0.05s"}' }, { sexual: 0, violence: 0, weapons: 0 }];
+    const quota = await makeImage({ bytes: await scanned() });
+    await forever.archive(quota.id);
+    check('a 429 waits as asked and then scans', (await jobs.get(quota.id)).arweave_state === 'published' && geminiCalls === 2);
+
+    global.fetch = realFetch;
+    Object.assign(config, {
+      SCAN_ENABLED: keep.enabled, SCAN_PROVIDERS: keep.providers, SCAN_GEMINI_API_KEY: keep.key, SCAN_CACHE_ENABLED: keep.cache,
+    });
+  }
+
   // --- off ---
   {
     config.ARWEAVE_ENABLED = false;

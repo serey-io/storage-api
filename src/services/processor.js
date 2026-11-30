@@ -8,6 +8,7 @@ const image = require('./image');
 const metadata = require('./metadata');
 const mirror = require('./mirror');
 const scan = require('./scan');
+const { scanMedia } = require('./scanmedia');
 const logger = require('./logger');
 const { exists } = require('../utils/fs');
 
@@ -185,11 +186,12 @@ async function discardPending(job) {
   ].filter(Boolean));
 }
 
-// Video scans via its thumbnail (misses a frame that turns bad later); withSampledFrames below is the upgrade path.
+// Video scans via its thumbnail (misses a frame that turns bad later); SCAN_VIDEO_FRAMES samples more.
 async function runScan(id, job) {
   const p = pendingPaths(job);
-  if (job.media_type === 'audio') {
-    return { verdict: scan.VERDICT.CLEAN, provider: 'unscannable', score: null, labels: [] };
+  // Off by default: the scan gate guards the Arweave copy (forever.js), not every upload.
+  if (!config.SCAN_UPLOADS || job.media_type === 'audio') {
+    return { verdict: scan.VERDICT.CLEAN, provider: 'unscanned', score: null, labels: [] };
   }
 
   const isVideo = job.media_type === 'video';
@@ -212,70 +214,9 @@ async function runScan(id, job) {
     };
   }
 
-  const result = await scan.scanFile({ filePath: target, mediaType: job.media_type, immutable });
-  if (!isVideo) return withImageFrames(job, result, immutable);
-  return withSampledFrames(id, job, result, immutable);
-}
-
-// An animated image publishes every frame, so a clean first frame must not clear the rest.
-async function withImageFrames(job, primary, immutable) {
-  if (primary.verdict === scan.VERDICT.REJECT) return primary;
-  const file = pendingPaths(job).file;
-  const pages = await image.pageCount(file).catch(() => 1);
-  if (pages < 2) return primary;
-
-  const picks = [...new Set([1, 2, 3, 4].map((i) => Math.floor(((pages - 1) * i) / 4)))].filter((n) => n > 0);
-  let worst = primary;
-  for (const page of picks) {
-    const framePath = path.join(config.PENDING_THUMBS_DIR, `.${job.id}.p${page}.png`);
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      await image.extractPage(file, page, framePath);
-      // eslint-disable-next-line no-await-in-loop
-      const r = await scan.scanFile({ filePath: framePath, mediaType: 'image', immutable });
-      if (r.verdict === scan.VERDICT.REJECT || (r.score ?? -1) > (worst.score ?? -1)) worst = r;
-    } finally {
-      // eslint-disable-next-line no-await-in-loop
-      await fsp.rm(framePath, { force: true });
-    }
-    if (worst.verdict === scan.VERDICT.REJECT) break;
-  }
-  // Keep the first frame's fingerprint: that is what a takedown blocklists.
-  return { ...worst, phash: primary.phash };
-}
-
-// Scans a few more frames, keeps the worst verdict -- catches a clean intro
-// over bad content; costs one call/frame, so SCAN_VIDEO_FRAMES defaults to 1.
-async function withSampledFrames(id, job, primary, immutable) {
-  const extra = Math.max(0, config.SCAN_VIDEO_FRAMES - 1);
-  const duration = job.duration_sec || 0;
-  if (!extra || !duration) return primary;
-
-  const rank = { clean: 0, reject: 1 };
-  const source = pendingPaths(job).file;
-  let worst = primary;
-
-  for (let i = 1; i <= extra; i += 1) {
-    const at = (duration * i) / (extra + 1);
-    const framePath = path.join(config.PENDING_THUMBS_DIR, `.${job.id}.f${i}.jpg`);
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      await ffmpeg.makeThumbnail(source, framePath, at);
-      // eslint-disable-next-line no-await-in-loop
-      const r = await scan.scanFile({ filePath: framePath, mediaType: 'video', immutable });
-      if (rank[r.verdict] > rank[worst.verdict]) worst = r;
-    } catch (err) {
-      // Undecodable frame isn't a verdict; the primary thumbnail already gave us one.
-      logger.warn({ id, at, err: err.message }, 'frame scan skipped');
-    } finally {
-      // eslint-disable-next-line no-await-in-loop
-      await fsp.rm(framePath, { force: true });
-    }
-    if (worst.verdict === scan.VERDICT.REJECT) break;
-  }
-
-  // Keep the thumbnail's fingerprint: that is the frame a takedown blocklists.
-  return { ...worst, phash: primary.phash };
+  return scanMedia(job, {
+    file: p.file, thumb: p.thumb, immutable, framesDir: config.PENDING_THUMBS_DIR,
+  });
 }
 
 // Local move first: a backend failure then leaves a correct local file rather
