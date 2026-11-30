@@ -443,6 +443,23 @@ router.get('/:kind/:file/arweave/estimate', estimateLimiter, requireArweaveKey, 
   }
 });
 
+// Would the scan gate let this file go forever? Asked by the main API before
+// it publishes, so a refused file stops the post instead of failing silently
+// after it is live. Same key and budget as the estimate.
+router.post('/:kind/:file/arweave/check', estimateLimiter, requireArweaveKey, async (req, res) => {
+  if (!arweave.enabled()) return res.status(503).json({ error: 'arweave_not_configured' });
+  const found = await foreverJob(req, res);
+  if (!found) return undefined;
+  const { id, job } = found;
+  if (job.arweave_id) return res.json({ id, verdict: 'clean', already: true });
+  try {
+    return res.json({ id, ...(await forever.check(job)) });
+  } catch (err) {
+    logger.error({ id, err: err.message }, 'forever check failed');
+    return res.status(503).json({ error: 'scan_unavailable' });
+  }
+});
+
 /*
 | Accepted, not done, like /promote: the upload takes minutes for a video and
 | the caller polls /status for arweave_state. Idempotent -- a job that already

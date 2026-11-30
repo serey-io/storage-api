@@ -644,6 +644,28 @@ async function main() {
     await forever.archive(quota.id);
     check('a 429 waits as asked and then scans', (await jobs.get(quota.id)).arweave_state === 'published' && geminiCalls === 2);
 
+    // Before publish: the main API asks, and nothing is queued or paid.
+    const paidBefore = uploads.length;
+    answers = [{ sexual: 0, violence: 0, blood: 90, weapons: 0 }];
+    const gory = await makeImage({ bytes: await scanned(), onS5: false });
+    const refusedCheck = await request('POST', `/media/images/${gory.file}/arweave/check`, { headers: AR });
+    check('the pre-publish check refuses with the category and a sentence',
+      refusedCheck.status === 200 && refusedCheck.json.verdict === 'reject'
+      && refusedCheck.json.reasons.join() === 'blood' && /blood or open wounds/.test(refusedCheck.json.message));
+    check('and queues nothing, pays nothing', !(await jobs.get(gory.id)).arweave_state && uploads.length === paidBefore);
+
+    answers = [{ sexual: 0, violence: 0, blood: 0, weapons: 0 }];
+    const fine = await makeImage({ bytes: await scanned(), onS5: false });
+    const cleared = await request('POST', `/media/images/${fine.file}/arweave/check`, { headers: AR });
+    check('a clean file is cleared before publish', cleared.status === 200 && cleared.json.verdict === 'clean');
+
+    answers = [{ status: 400, body: 'bad key' }];
+    const broken = await makeImage({ bytes: await scanned(), onS5: false });
+    const down2 = await request('POST', `/media/images/${broken.file}/arweave/check`, { headers: AR });
+    check('a broken scanner is a 503, for the caller to decide', down2.status === 503 && down2.json.error === 'scan_unavailable');
+    const noKey = await request('POST', `/media/images/${fine.file}/arweave/check`);
+    check('the check needs the arweave key', noKey.status === 401);
+
     global.fetch = realFetch;
     Object.assign(config, {
       SCAN_ENABLED: keep.enabled, SCAN_PROVIDERS: keep.providers, SCAN_GEMINI_API_KEY: keep.key, SCAN_CACHE_ENABLED: keep.cache,

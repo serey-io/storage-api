@@ -273,6 +273,40 @@ async function archive(id) {
 }
 
 /*
+| The verdict the Arweave push would reach, asked before the post is published.
+|
+| Without it a refused file is only found minutes after the post went live,
+| looking like any other post. The push scans again, but the same bytes hit
+| the verdict cache (sha256-keyed), so the two cannot disagree for a day.
+*/
+async function check(job) {
+  if (!scan.enabled() || !['image', 'video'].includes(job.media_type)) return { verdict: scan.VERDICT.CLEAN };
+  const file = mirror.fileFromJob(job);
+  if (!file) throw new Error('job has no file');
+
+  // A deferred editor upload is only on local disk; a published one may be only on S5.
+  const local = mirror.localPathFor(job, file);
+  let source = local && (await exists(local)) ? { filePath: local, temp: false } : null;
+  try {
+    if (!source) {
+      if (!job.s5_cid) throw new Error('no local copy and no S5 copy');
+      source = await sourceFor(job, file);
+    }
+    const verdict = await scanForever(job, source.filePath);
+    if (!verdict || verdict.verdict !== scan.VERDICT.REJECT) return { verdict: scan.VERDICT.CLEAN };
+    const asRejected = { state: 'rejected', media_type: job.media_type, scan_labels: verdict.labels };
+    logger.warn({ id: job.id, labels: verdict.labels }, 'forever: refused by scan before publish');
+    return {
+      verdict: scan.VERDICT.REJECT,
+      reasons: scan.publicReasons(asRejected),
+      message: scan.publicMessage(asRejected),
+    };
+  } finally {
+    if (source && source.temp) await fsp.rm(source.filePath, { force: true });
+  }
+}
+
+/*
 | The text of a Forever blog post.
 |
 | Documents are the deletable archive of a post's canonical bytes, kept off
@@ -380,6 +414,6 @@ function recoverOnBoot() {
 }
 
 module.exports = {
-  refusal, bytesOf, publicFields, enqueue, archive, archiveDocument, recoverOnBoot,
+  refusal, bytesOf, publicFields, enqueue, archive, archiveDocument, recoverOnBoot, check,
   documentInFlight: (id) => documentFlights.has(id),
 };
