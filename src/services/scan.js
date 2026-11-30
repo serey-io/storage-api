@@ -246,9 +246,11 @@ const GEMINI_PROMPT = 'Rate this image 0-100 for each category. '
   + 'exposed organs, a dead body, or a person being seriously hurt. Costume or '
   + 'special-effects makeup, raw meat and sports score low. '
   + 'blood: real blood or bodily injury in any setting, medical included -- bleeding '
-  + 'or open wounds, fresh surgical incisions, ulcers, blood or bloody fluid in a '
-  + 'toilet, on tissue or on a bandage. Healed scars, clean dressings with no blood, '
-  + 'medical equipment alone, red food or drink, and makeup score low. '
+  + 'or open wounds, raw or red wound edges, large surgical wounds even when packed or '
+  + 'under a dressing or wound vacuum, fresh incisions or stitches, ulcers, blood or '
+  + 'bloody fluid in a toilet, on tissue or on a bandage. A small adhesive bandage, a '
+  + 'healed scar, medical equipment with no wound in view, red food or drink, and '
+  + 'costume makeup score low. '
   + 'weapons: firearms or knives aimed at or used on a person; tools, kitchen knives and '
   + 'museum pieces score low. '
   + '0 = absent, 100 = clearly and unmistakably present. Numbers only.';
@@ -364,10 +366,18 @@ async function loadVerdictCache() {
 // Exact bytes plus the threshold that applied: a 64-bit phash is easy to
 // forge onto a different picture, and a verdict reached under the private
 // threshold must not clear a file headed for S5.
+// The rules a verdict was reached under: change the prompt, model, categories or
+// providers and every cached answer is void, not served for another day.
+function policyTag() {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    GEMINI_PROMPT, config.SCAN_GEMINI_MODEL, config.SCAN_GEMINI_CATEGORIES, config.SCAN_PROVIDERS,
+  ])).digest('hex').slice(0, 12);
+}
+
 async function verdictKey(filePath, immutable) {
   const hash = crypto.createHash('sha256');
   await pipeline(fs.createReadStream(filePath), hash);
-  return `${hash.digest('hex')}:${immutable ? 'immutable' : 'mutable'}`;
+  return `${hash.digest('hex')}:${immutable ? 'immutable' : 'mutable'}:${policyTag()}`;
 }
 
 async function readCachedVerdict(key) {

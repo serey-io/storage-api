@@ -666,6 +666,21 @@ async function main() {
     const noKey = await request('POST', `/media/images/${fine.file}/arweave/check`);
     check('the check needs the arweave key', noKey.status === 401);
 
+    // A cached verdict belongs to the rules that reached it.
+    const scanSvc = require('../src/services/scan');
+    Object.assign(config, { SCAN_CACHE_ENABLED: true, SCAN_CACHE_PATH: path.join(root, 'policy-cache.json') });
+    const same = await makeImage({ bytes: await scanned() });
+    answers = [{ sexual: 0, violence: 0, blood: 0, weapons: 0 }];
+    geminiCalls = 0;
+    await scanSvc.scanFile({ filePath: same.filePath, mediaType: 'image', immutable: true });
+    await scanSvc.scanFile({ filePath: same.filePath, mediaType: 'image', immutable: true });
+    check('the same bytes under the same rules come from the cache', geminiCalls === 1);
+    const keepCats = config.SCAN_GEMINI_CATEGORIES;
+    config.SCAN_GEMINI_CATEGORIES = [...keepCats, 'weapons'];
+    await scanSvc.scanFile({ filePath: same.filePath, mediaType: 'image', immutable: true });
+    check('changed rules ignore the old verdict and scan again', geminiCalls === 2);
+    config.SCAN_GEMINI_CATEGORIES = keepCats;
+
     global.fetch = realFetch;
     Object.assign(config, {
       SCAN_ENABLED: keep.enabled, SCAN_PROVIDERS: keep.providers, SCAN_GEMINI_API_KEY: keep.key, SCAN_CACHE_ENABLED: keep.cache,
