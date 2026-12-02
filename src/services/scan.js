@@ -30,7 +30,7 @@ function retryAfterMs(res, body) {
   return Math.min(seconds * 1000, config.SCAN_RETRY_MAX_WAIT_MS);
 }
 
-async function post(url, init, { attempts = 3 } = {}) {
+async function post(url, init, { attempts = 3, giveUpOn429 = false } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const ac = new AbortController();
@@ -43,7 +43,11 @@ async function post(url, init, { attempts = 3 } = {}) {
       const body = await res.text().catch(() => '');
       lastError = new Error(`${res.status} ${body.slice(0, 200)}`);
       lastError.retryable = TRANSIENT.has(res.status);
-      if (res.status === 429) lastError.waitMs = retryAfterMs(res, body);
+      if (res.status === 429) {
+        // With a fallback ready, waiting out a per-minute quota is slower than asking someone else.
+        if (giveUpOn429) lastError.retryable = false;
+        else lastError.waitMs = retryAfterMs(res, body);
+      }
     } catch (err) {
       // Cannot re-throw here to skip the retry -- it would land in this same catch, so a flag decides instead.
       lastError = err.name === 'AbortError' ? new Error('scanner timed out') : err;
@@ -284,7 +288,19 @@ function geminiThinking() {
     : { thinkingConfig: { thinkingLevel: v.toUpperCase() } };
 }
 
-async function runGemini(filePath) {
+function topScore(rated, categories) {
+  let score = 0;
+  let label = null;
+  for (const category of categories) {
+    const value = Number(rated[category]);
+    if (!Number.isFinite(value) || value / 100 <= score) continue;
+    score = value / 100;
+    label = `${category}:${value}`;
+  }
+  return { score, labels: label ? [label] : [] };
+}
+
+async function runGemini(filePath, { fastFail = false } = {}) {
   if (!config.SCAN_GEMINI_API_KEY) throw new Error('scan_gemini_api_key_not_set');
   const buf = await geminiImage(filePath);
 
@@ -309,6 +325,7 @@ async function runGemini(filePath) {
         safetySettings: HARM_CATEGORY_ALL.map((category) => ({ category, threshold: 'BLOCK_NONE' })),
       }),
     },
+    { giveUpOn429: fastFail },
   );
   const body = await res.json();
 
@@ -327,21 +344,90 @@ async function runGemini(filePath) {
     throw new Error(`gemini returned unparseable JSON: ${String(text).slice(0, 120)}`);
   }
 
-  let score = 0;
-  let label = null;
-  for (const category of config.SCAN_GEMINI_CATEGORIES) {
-    const value = Number(rated[category]);
-    if (!Number.isFinite(value) || value / 100 <= score) continue;
-    score = value / 100;
-    label = `${category}:${value}`;
+  return { provider: 'gemini', ...topScore(rated, config.SCAN_GEMINI_CATEGORIES) };
+}
+
+const GROK_SCHEMA = {
+  type: 'object',
+  properties: Object.fromEntries(['sexual', 'violence', 'blood', 'weapons'].map((k) => [k, { type: 'integer' }])),
+  required: ['sexual', 'violence', 'blood', 'weapons'],
+  additionalProperties: false,
+};
+
+// Same prompt and image as Gemini, so the two rate the same thing; the schema is enforced by the API.
+async function runGrok(filePath, { fastFail = false } = {}) {
+  if (!config.SCAN_GROK_API_KEY) throw new Error('scan_grok_api_key_not_set');
+  if (!config.SCAN_GROK_MODEL) throw new Error('scan_grok_model_not_set');
+  const buf = await geminiImage(filePath);
+
+  const res = await post(
+    `${config.SCAN_GROK_BASE_URL}/chat/completions`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.SCAN_GROK_API_KEY}` },
+      body: JSON.stringify({
+        model: config.SCAN_GROK_MODEL,
+        temperature: 0,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: GEMINI_PROMPT },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${buf.toString('base64')}` } },
+          ],
+        }],
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'ratings', schema: GROK_SCHEMA, strict: true },
+        },
+      }),
+    },
+    { giveUpOn429: fastFail },
+  );
+  const body = await res.json();
+
+  const choice = body?.choices?.[0];
+  // As with Gemini, declining to look at the image is the answer, not a failure.
+  if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) {
+    return { provider: 'grok', score: 1, labels: ['blocked'] };
   }
 
-  return { provider: 'gemini', score, labels: label ? [label] : [] };
+  const text = choice?.message?.content;
+  if (!text) throw new Error('grok returned no classification');
+  let rated;
+  try {
+    rated = JSON.parse(text);
+  } catch {
+    throw new Error(`grok returned unparseable JSON: ${String(text).slice(0, 120)}`);
+  }
+
+  return { provider: 'grok', ...topScore(rated, config.SCAN_GROK_CATEGORIES) };
 }
 
 const RUNNERS = {
-  phash: runPhash, http: runHttp, vision: runVision, gemini: runGemini,
+  phash: runPhash, http: runHttp, vision: runVision, gemini: runGemini, grok: runGrok,
 };
+
+// A classifier that errors is replaced by the first fallback that answers; phash is local and
+// never falls back. If every fallback fails too, the original error stands (fail closed as before).
+async function runProvider(name, filePath, opts) {
+  const fallbacks = config.SCAN_FALLBACK_PROVIDERS.filter((f) => f !== name);
+  if (name === 'phash' || !fallbacks.length) return RUNNERS[name](filePath, opts);
+  try {
+    return await RUNNERS[name](filePath, { ...opts, fastFail: true });
+  } catch (err) {
+    for (const fb of fallbacks) {
+      if (!RUNNERS[fb]) throw new Error(`unknown scan provider ${fb}`);
+      logger.warn({ provider: name, fallback: fb, err: err.message }, 'scan provider failed, trying fallback');
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        return await RUNNERS[fb](filePath, opts);
+      } catch (fbErr) {
+        logger.warn({ provider: fb, err: fbErr.message }, 'scan fallback failed');
+      }
+    }
+    throw err;
+  }
+}
 
 // Verdict cache, keyed by the perceptual hash we already compute: the classifier is not
 // deterministic (same file has come back 0.45 and 0.85), so without this a retry is a re-roll.
@@ -371,6 +457,7 @@ async function loadVerdictCache() {
 function policyTag() {
   return crypto.createHash('sha256').update(JSON.stringify([
     GEMINI_PROMPT, config.SCAN_GEMINI_MODEL, config.SCAN_GEMINI_CATEGORIES, config.SCAN_PROVIDERS,
+    config.SCAN_FALLBACK_PROVIDERS, config.SCAN_GROK_MODEL, config.SCAN_GROK_CATEGORIES,
   ])).digest('hex').slice(0, 12);
 }
 
@@ -434,7 +521,7 @@ async function scanFile({ filePath, mediaType, immutable = false }) {
     const runner = RUNNERS[name];
     if (!runner) throw new Error(`unknown scan provider ${name}`);
     // eslint-disable-next-line no-await-in-loop
-    const result = await runner(filePath, { mediaType });
+    const result = await runProvider(name, filePath, { mediaType });
     const verdict = result.verdict || decide(result.score, { immutable });
     results.push({ ...result, verdict });
     // The remaining providers cost money and cannot change the outcome.

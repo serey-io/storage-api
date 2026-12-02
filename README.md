@@ -190,6 +190,10 @@ it drew a low score. Thresholds are
 stricter for S5. A broken scanner fails closed and the file waits in
 `scanning`.
 
+`SCAN_UPLOADS=true` scans every upload; off, only the Forever copy is scanned.
+`SCAN_FALLBACK_PROVIDERS` (e.g. `grok`) replaces a classifier that errors, such as
+a Gemini rate limit, instead of holding the upload; a reject never falls back.
+
 `SCAN_CONCURRENCY` (default 4) is how many scans run at once. That lane waits
 on the network, so 1 would queue every uploader behind every other one; the
 ffmpeg and sharp lanes stay serial because they are CPU-bound.

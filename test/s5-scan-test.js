@@ -805,6 +805,68 @@ async function main() {
   await assert.rejects(() => scan.scanFile({ filePath: small, mediaType: 'image', immutable: false }));
   ok('a 403 is not retried', calls === 1);
 
+  // --- grok, and falling back to it when gemini errors ---
+  cfg2.SCAN_GROK_API_KEY = 'grok-key';
+  cfg2.SCAN_GROK_MODEL = 'grok-test';
+  const geminiOk = { ok: true, json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"sexual":0,"violence":0,"blood":0,"weapons":0}' }] } }] }) };
+  const grokReply = (rating) => ({ ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rating) } }] }) });
+  const seen = { gemini: 0, grok: 0 };
+  let grokReq = null;
+  const route = (geminiRes, grokRes) => {
+    seen.gemini = 0; seen.grok = 0;
+    global.fetch = async (url, init) => {
+      if (String(url).includes('generativelanguage')) { seen.gemini += 1; return geminiRes; }
+      seen.grok += 1;
+      grokReq = { url: String(url), headers: init.headers, body: JSON.parse(init.body) };
+      return grokRes;
+    };
+  };
+  const scanSmall = () => scan.scanFile({ filePath: small, mediaType: 'image', immutable: false });
+  const rateLimited = { ok: false, status: 429, headers: { get: () => '30' }, text: async () => 'quota' };
+
+  cfg2.SCAN_PROVIDERS = ['grok'];
+  cfg2.SCAN_FALLBACK_PROVIDERS = [];
+  route(geminiOk, grokReply({ sexual: 0, violence: 90, blood: 0, weapons: 0 }));
+  const direct = await scanSmall();
+  ok('grok scores like gemini: 90 violence is refused', direct.verdict === 'reject' && direct.score === 0.9);
+  ok('the request goes to xAI with a bearer key', grokReq.url === 'https://api.x.ai/v1/chat/completions'
+    && grokReq.headers.authorization === 'Bearer grok-key');
+  ok('the image travels as a JPEG data URL', grokReq.body.messages[0].content[1].image_url.url.startsWith('data:image/jpeg;base64,'));
+  ok('the schema is enforced and temperature is 0', grokReq.body.response_format.json_schema.strict === true && grokReq.body.temperature === 0);
+
+  route(geminiOk, { ok: true, json: async () => ({ choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }) });
+  ok('a grok content filter counts as a reject', (await scanSmall()).verdict === 'reject');
+  cfg2.SCAN_GROK_MODEL = '';
+  await assert.rejects(scanSmall, /scan_grok_model_not_set/);
+  ok('no model configured is an error, not a pass', true);
+  cfg2.SCAN_GROK_MODEL = 'grok-test';
+
+  cfg2.SCAN_PROVIDERS = ['gemini'];
+  cfg2.SCAN_FALLBACK_PROVIDERS = ['grok'];
+  const t0 = Date.now();
+  route(rateLimited, grokReply({ sexual: 0, violence: 0, blood: 0, weapons: 0 }));
+  const viaGrok = await scanSmall();
+  ok('a gemini rate limit falls back to grok', viaGrok.verdict === 'clean' && viaGrok.provider === 'grok');
+  ok('the record shows grok answered, not gemini', viaGrok.providers.join() === 'grok');
+  ok('and a 429 is not waited out first', seen.gemini === 1 && Date.now() - t0 < 1000);
+
+  route({ ok: false, status: 503, text: async () => 'high demand' }, grokReply({ sexual: 0, violence: 0, blood: 80, weapons: 0 }));
+  ok('grok can reject what gemini could not look at', (await scanSmall()).verdict === 'reject');
+  ok('a 503 is still retried on gemini before falling back', seen.gemini === 3);
+
+  route(geminiOk, grokReply({ sexual: 100, violence: 0, blood: 0, weapons: 0 }));
+  ok('a gemini answer is final: grok is not asked', (await scanSmall()).verdict === 'clean' && seen.grok === 0);
+
+  route(rateLimited, { ok: false, status: 500, text: async () => 'down' });
+  await assert.rejects(scanSmall, /429/);
+  ok('both down: the original error stands and the upload is held', true);
+
+  cfg2.SCAN_FALLBACK_PROVIDERS = [];
+  const t1 = Date.now();
+  route({ ...rateLimited, headers: { get: () => '1' } }, grokReply({}));
+  await assert.rejects(scanSmall, /429/);
+  ok('with no fallback a 429 is still waited out and then fails', seen.gemini === 3 && Date.now() - t1 >= 1500 && seen.grok === 0);
+
   global.fetch = keepFetch2;
   cfg2.SCAN_PROVIDERS = keepProv;
 

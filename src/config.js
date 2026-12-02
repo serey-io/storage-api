@@ -215,6 +215,13 @@ module.exports = {
   SCAN_GEMINI_MODEL: process.env.SCAN_GEMINI_MODEL || 'gemini-2.5-flash',
   // 'weapons' is deliberately out: a legitimate firearm photo rates 100 there, not a takedown reason on a social platform.
   SCAN_GEMINI_CATEGORIES: csv(process.env.SCAN_GEMINI_CATEGORIES, 'sexual,violence,blood'),
+  // xAI (Grok), OpenAI-compatible. Model has no default: a guessed name is a 404 that holds uploads.
+  SCAN_GROK_API_KEY: process.env.SCAN_GROK_API_KEY || '',
+  SCAN_GROK_MODEL: (process.env.SCAN_GROK_MODEL || '').trim(),
+  SCAN_GROK_BASE_URL: (process.env.SCAN_GROK_BASE_URL || 'https://api.x.ai/v1').replace(/\/+$/, ''),
+  SCAN_GROK_CATEGORIES: csv(process.env.SCAN_GROK_CATEGORIES, 'sexual,violence,blood'),
+  // Tried in order when a SCAN_PROVIDERS classifier errors (rate limit, outage); never on a reject.
+  SCAN_FALLBACK_PROVIDERS: csv(process.env.SCAN_FALLBACK_PROVIDERS, ''),
   SCAN_VIDEO_FRAMES: num(process.env.SCAN_VIDEO_FRAMES, 1),
   SCAN_HTTP_KEY: process.env.SCAN_HTTP_KEY || '',
   SCAN_HTTP_KEY_HEADER: process.env.SCAN_HTTP_KEY_HEADER || 'authorization',
