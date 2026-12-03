@@ -28,6 +28,39 @@ Anyone can check that a Serey file is on S5 and unchanged at
 [serey-cid-explorer](https://github.com/tangheng05/serey-cid-explorer).
 [VERIFY.md](VERIFY.md) walks through doing it by hand.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    client["Browser / platform"] -- "tus /files" --> tus["tus store"]
+    tus --> convert["convert:<br/>ffmpeg / sharp"]
+    convert --> pending["PENDING dir<br/>never served"]
+    pending --> gate["scan gate:<br/>blocklist + classifier"]
+    gate -- "reject" --> rejected["rejected,<br/>deleted"]
+    gate -- "public, S5_TYPES" --> s5["S5 node"]
+    gate -- "private, deferred<br/>or not S5" --> disk[("local disk")]
+    disk -- "/promote" --> s5
+    gate -. "SIA_MIRROR_TYPES" .-> s3d
+    s5 --> s3d["s3d"]
+    s3d --> sia[("Sia")]
+    viewer["Viewer"] -- "GET /cdn" --> cdn["/cdn resolver"]
+    cdn -- "has CID" --> s5
+    cdn -- "no CID" --> disk
+    cdn -. "S5 down" .-> arweave[("Arweave")]
+    viewer -- "/videos, /images" --> disk
+    paid["Paid viewer"] -- "signed /media" --> disk
+    peers["S5 peers"] -- "GET /blob" --> s3d
+    main["Main API"] -- "POST /arweave" --> forever["Forever:<br/>verify CID + scan"]
+    forever -- "Turbo" --> arweave
+    main -- "/documents" --> docs["documents"]
+    docs --> s3d
+    docs -- "/:id/arweave" --> arweave
+    main -- "/archive" --> export["zip export"]
+    export -- "same lookup" --> cdn
+    main -- "DELETE" --> purge["delete:<br/>disk, S5 blob, s3d"]
+    mod["Moderator"] -- "/moderation/blocklist" --> gate
+```
+
 ## Pipeline
 
 ```
