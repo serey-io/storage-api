@@ -13,8 +13,8 @@ then proves the stored bytes match it. Nothing is taken on the operator's word.
 
 ## One handshake, then it is self-service
 
-The verifier picks a file and reports its **name, byte size and type**. The
-operator runs one command and returns three values:
+To get an upload token, email chhaylem@serey.io with your file's name, size
+and type. The operator runs one command and returns three values:
 
 ```bash
 UPLOAD_API_KEY=<master key> node scripts/grant-upload.js <filename> <bytes> <mimetype>
@@ -91,7 +91,7 @@ Record:
 - The line at the very bottom, e.g. `// fetched from https://s5.garden`
 
 **Pass condition:** the bottom line names a node that is *not*
-`media.example.com`. That means an independent node in the S5 network resolved
+`storage.serey.io`. That means an independent node in the S5 network resolved
 the identifier.
 
 ---
