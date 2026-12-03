@@ -91,7 +91,7 @@ Record:
 - The line at the very bottom, e.g. `// fetched from https://s5.garden`
 
 **Pass condition:** the bottom line names a node that is *not*
-`storage.serey.io`. That means an independent node in the S5 network resolved
+`s5.serey.io`, our own S5 node. That means an independent node resolved
 the identifier.
 
 ---
