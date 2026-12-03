@@ -234,4 +234,4 @@ availability.
 
 ## License
 
-[MIT](LICENSE) © tangheng05
+[MIT](LICENSE) © serey.io
